@@ -2289,9 +2289,9 @@ async function previewClientChartImport(): Promise<void> {
       elements.clientChartImportGender.disabled = false;
       elements.clientChartImportGender.value = preview.suggestedGender;
       elements.clientChartImportEmail.disabled = false;
-      elements.clientChartImportEmail.value = preview.suggestedEmail ?? "";
+      elements.clientChartImportEmail.value = "";
       elements.clientChartImportPhoneMain.disabled = false;
-      elements.clientChartImportPhoneMain.value = preview.suggestedPhoneMain ?? "";
+      elements.clientChartImportPhoneMain.value = "";
       elements.clientChartImportDestination.hidden = false;
       elements.clientChartImportDestinationCount.textContent = "Loading";
       elements.clientChartImportDestinationCount.dataset.tone = "neutral";

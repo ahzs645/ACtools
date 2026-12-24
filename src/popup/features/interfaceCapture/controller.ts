@@ -4,7 +4,12 @@ import {readInterfaceArchive} from '@ac-core/shared/interface-archive-file.mjs';
 import {KNOWN_INTERFACE_ROUTES} from '@ac-core/shared/interface-routes.mjs';
 import {snapshotInventory,snapshotReviewFiles} from '@ac-core/shared/interface-snapshot.mjs';
 import {zipSync,strToU8,gzipSync} from 'fflate';
-import {INTERFACE_COMMAND,createInterfaceCapture,compareScreen,compareCaptures,validateInterfaceCapture,type CapturedScreen,type InterfaceCapture,type InterfaceDiscovery,type CapturedTransition,isInterfaceTraversalRoute,isInterfaceChartRoute,safeRoute} from '@ac-core/shared/interface-capture.mjs';
+import {INTERFACE_COMMAND,createInterfaceCapture,compareScreen,compareCaptures,validateInterfaceCapture,type CapturedScreen,type InterfaceCapture,type InterfaceDiscovery,type CapturedTransition,isInterfaceTraversalRoute,isInterfaceChartRoute,safeRoute,MAX_INTERFACE_DISCOVERY_ROUTES,MAX_INTERFACE_SCREENS} from '@ac-core/shared/interface-capture.mjs';
+import { UAT_ORIGIN } from '@ac-core/shared/capture.mjs';
+
+const DATA_EXPLORATION_ROUTES = new Set(['#/dashboard/data-exploration', '#/dashboard/data-exploration-2']);
+const SKIP_TERMS_NOTICE = 'Skip route with terms notice';
+
 export class InterfaceCaptureController {
   private screens:CapturedScreen[]=[];
   private capture:InterfaceCapture|null=null;
@@ -73,77 +78,274 @@ export class InterfaceCaptureController {
     await this.checkpoints.save('current',this.capture);
     if(this.savedBaseline!==this.baseline){await this.checkpoints.save('baseline',this.baseline);this.savedBaseline=this.baseline;}
   }catch(error){this.status.textContent=`Checkpoint failed: ${String(error)} Export this archive before closing the workspace.`;}}
-  private remember(origin:string,screen:CapturedScreen){if(!this.capture)this.beginRun(origin);if(this.capture&&this.capture.sourceOrigin!==origin)this.beginRun(origin);const old=this.screens.find(s=>s.route===screen.route&&s.state===screen.state);if(old)screen.id=old.id;this.screens=this.screens.filter(s=>s.route!==screen.route||s.state!==screen.state);if(this.screens.length>=500)throw new Error('500-state archive limit reached. Export before starting another archive.');this.screens.push({...screen});const visualAssets=this.capture?.visualAssets;const transitions=this.capture?.transitions;const workflowReport=this.capture?.workflowReport;const run=this.capture?.run;const capturedAt=this.capture?.capturedAt;this.capture=createInterfaceCapture(origin,this.screens,this.capture?.requests??[]);if(run){this.capture.run=run;this.capture.capturedAt=capturedAt!;}this.capture.visualAssets=visualAssets;this.capture.transitions=transitions;this.capture.workflowReport=workflowReport;if(this.discovery)this.capture.coverage.discovery=this.discovery;this.checkpoint();this.status.textContent=`${this.screens.length} states captured across ${this.capture.coverage.routes.length} routes. ${screen.truncated?'Screen tree reached its limit. ':''}${this.diff(screen)}`;return screen.id;}
+  private remember(origin:string,screen:CapturedScreen){if(!this.capture)this.beginRun(origin);if(this.capture&&this.capture.sourceOrigin!==origin)this.beginRun(origin);const old=this.screens.find(s=>s.route===screen.route&&s.state===screen.state);if(old)screen.id=old.id;this.screens=this.screens.filter(s=>s.route!==screen.route||s.state!==screen.state);if(this.screens.length>=MAX_INTERFACE_SCREENS)throw new Error('500-state archive limit reached. Export before starting another archive.');this.screens.push({...screen});const visualAssets=this.capture?.visualAssets;const transitions=this.capture?.transitions;const workflowReport=this.capture?.workflowReport;const run=this.capture?.run;const capturedAt=this.capture?.capturedAt;this.capture=createInterfaceCapture(origin,this.screens,this.capture?.requests??[]);if(run){this.capture.run=run;this.capture.capturedAt=capturedAt!;}this.capture.visualAssets=visualAssets;this.capture.transitions=transitions;this.capture.workflowReport=workflowReport;if(this.discovery)this.capture.coverage.discovery=this.discovery;this.checkpoint();this.status.textContent=`${this.screens.length} states captured across ${this.capture.coverage.routes.length} routes. ${screen.truncated?'Screen tree reached its limit. ':''}${this.diff(screen)}`;return screen.id;}
   private ingest(origin:string,data:{screens:CapturedScreen[];transitions?:CapturedTransition[];report?:NonNullable<InterfaceCapture['workflowReport']>}){const ids=new Map<string,string>();for(const screen of data.screens){const sourceId=screen.id;ids.set(sourceId,this.remember(origin,screen));}if(this.capture){this.capture.transitions=[...(this.capture.transitions??[]),...(data.transitions??[]).map(edge=>({...edge,from:ids.get(edge.from)??edge.from,to:ids.get(edge.to)??edge.to}))].slice(-2000);this.capture.workflowReport=[...(this.capture.workflowReport??[]),...(data.report??[])].slice(-2000);this.checkpoint();}}
   private async dialogs(){if(this.busy)return;this.busy=true;this.stopped=false;try{const tab=await this.active();this.explorationTab=tab.id;this.status.textContent='Opening reviewed dialogs and capturing popup/dismissal states without submitting.';const data=await this.command(tab.id,'explore');this.ingest(new URL(tab.url).origin,data);this.status.textContent=`Dialog capture finished: ${data.screens.length} states, ${data.transitions.length} transitions. Review workflow coverage in the export.`;}catch(error){this.status.textContent=String(error);}finally{this.explorationTab=undefined;this.busy=false;await this.saveArchive();}}
 
   private diff(screen:CapturedScreen){const before=this.baseline?.screens.find(s=>s.route===screen.route&&s.state===screen.state);return before?`${compareScreen(before,screen).length} structural changes against baseline.`:'';}
   private async current(){if(this.busy)return;this.busy=true;try{const tab=await this.active();const state=(document.querySelector<HTMLInputElement>('#interface-state-name')!.value||'page').trim();const {screen}=await this.command(tab.id,'capture',{state});if(document.querySelector<HTMLInputElement>('#interface-include-screenshot')!.checked){try{await this.screenshot(tab,screen);}catch(error){this.remember(new URL(tab.url).origin,screen);throw new Error(`Structure saved; screenshot failed: ${String(error)}`);}}this.remember(new URL(tab.url).origin,screen);}catch(error){this.status.textContent=String(error);}finally{this.busy=false;await this.saveArchive();}}
-  private async walk(resume=false){
-    if(this.busy)return;this.busy=true;this.stopped=false;let owned:number|undefined;let reusedSource=false;let startingRoute:string|undefined;let ownsRun=false;
-    const previous=resume?this.capture:null;
-    if(resume&&!previous?.coverage.discovery?.pending.length&&!previous?.coverage.discovery?.attempts.some(a=>a.status==='failed')){this.busy=false;this.status.textContent='No pending routes to resume. Start a fresh snapshot.';return;}
-    if(previous&&previous.coverage.discovery!.attempts.length>=300){this.busy=false;this.status.textContent='The 300-attempt limit was reached. Export this run and start a smaller fresh scope.';return;}
-    const discovery:InterfaceDiscovery={strategy:'dom-v2',startedAt:previous?.coverage.discovery?.startedAt??new Date().toISOString(),finishedAt:'',stopped:false,limit:300,attempts:[...(previous?.coverage.discovery?.attempts??[])],pending:[]};
-    const queue:string[]=[];const queued=new Set<string>();const seen=new Set<string>();let emptyFailures=0;let runNote='';
-    const key=(route:string)=>(safeRoute(route)??route).replace(/\/+$/,'');
-    const chartRoutes=new Set<string>();
-    const enqueue=(routes:string[])=>{for(const route of routes){if((isInterfaceTraversalRoute(route)||chartRoutes.has(route))&&!queued.has(key(route))&&queued.size<1500){queued.add(key(route));if(/^#\/product-updates\//.test(route))continue;queue.push(route);}}};
-    try{
-      const source=await this.active();const origin=new URL(source.url).origin;
-      if(previous&&previous.sourceOrigin!==origin)throw new Error('Resume must use the same tenant.');
-      let preflight:CapturedScreen|undefined;
-      const wantsScreenshots=document.querySelector<HTMLInputElement>('#interface-route-screenshots')!.checked;
-      if(wantsScreenshots){const current=await this.command(source.id,'capture');preflight=current.screen;try{await chrome.tabs.update(source.id,{active:true});await this.screenshot(source,preflight!);}catch(error){throw new Error(`Screenshot access is required for this run. Open AC Tools from Chrome’s toolbar on the AlayaCare source tab, then retry. Or turn off route screenshots for a structural run. ${String(error)}`);}}
-      if(!resume)this.beginRun(origin);ownsRun=true;
-      if(previous){for(const attempt of previous.coverage.discovery?.attempts??[])if(attempt.status!=='failed')seen.add(key(attempt.route));for(const screen of previous.screens)if(screen.state==='page')seen.add(key(screen.route));const context=await this.command(source.id,'chart-routes');for(const route of context.routes??[])chartRoutes.add(route);const resolved=new Map([...chartRoutes].map(route=>[safeRoute(route),route]));enqueue([...(previous.coverage.discovery?.pending??[]),...(previous.coverage.discovery?.attempts??[]).filter(a=>a.status==='failed').map(a=>a.route)].map(route=>resolved.get(route)??route));}
-      const screen=preflight??(await this.command(source.id,'capture')).screen;this.remember(origin,screen);this.discovery=discovery;
-      discovery.attempts.push({route:safeRoute(new URL(source.url).hash)!,status:'captured',actualRoute:screen.route,navigation:'initial'});
-      seen.add(key(screen.route));if(document.querySelector<HTMLInputElement>('#interface-current-chart')!.checked){const context=await this.command(source.id,'chart-routes');for(const route of context.routes??[])chartRoutes.add(route);enqueue([...chartRoutes]);}
-      enqueue(screen.navigationRoutes??screen.links.map((l:{route:string})=>l.route));
-      if(document.querySelector<HTMLInputElement>('#interface-baseline-routes')!.checked&&this.baseline)enqueue(this.baseline.coverage.routes);
-      if(document.querySelector<HTMLInputElement>('#interface-known-routes')!.checked)enqueue(KNOWN_INTERFACE_ROUTES);
-      if(document.querySelector<HTMLInputElement>('#interface-current-chart')!.checked){const context=await this.command(source.id,'chart-routes');for(const route of context.routes??[])chartRoutes.add(route);enqueue([...chartRoutes]);}
-      const withScreenshots=wantsScreenshots;
-      const takeScreenshot=async(screen:CapturedScreen,tab:chrome.tabs.Tab&{id:number})=>{if(!withScreenshots)return;await chrome.tabs.update(tab.id,{active:true});try{await this.screenshot(tab,screen);}catch(error){throw new Error(`Screenshot capture stopped: ${String(error)}`);}};
-      reusedSource=true;startingRoute=new URL(source.url).hash;
-      const tab=source;if(!tab.id)throw new Error('Could not open a capture tab.');owned=tab.id;
-      let prepared=false;for(let attempt=0;attempt<8;attempt++){try{await this.command(owned,'start',{recordStates:false});prepared=true;break;}catch(error){if(attempt===7)throw error;await new Promise(resolve=>setTimeout(resolve,400));}}
-      if(!prepared)throw new Error('Capture tab did not become ready.');
-      // Reuse the authenticated, already-mounted page. A cold worker can stall
-      // in silent SSO; navigating Home also discarded the current chart context.
-      const initial={screen};
-      if(document.querySelector<HTMLInputElement>('#interface-auto-dialogs')!.checked && document.querySelector<HTMLSelectElement>('#interface-collection-depth')?.value !== 'inventory'){
-        this.explorationTab=owned;const result=await this.command(owned,'explore');this.ingest(origin,result);this.explorationTab=undefined;
+  private async walk(resume = false) {
+    if (this.busy) return;
+    const previous = resume ? this.capture?.coverage.discovery : undefined;
+    if (resume && !previous?.pending.length && !previous?.attempts.some(attempt => attempt.status === 'failed')) {
+      this.status.textContent = 'No pending or failed routes to resume.';
+      return;
+    }
+    if (resume && this.screens.length >= MAX_INTERFACE_SCREENS) {
+      this.status.textContent = 'This archive has 500 states. Export it before starting another archive.';
+      return;
+    }
+    this.busy = true;
+    this.stopped = false;
+    const key = (route: string) => (safeRoute(route) ?? route).replace(/\/+$/, '');
+    const attempts = new Map(previous?.attempts.map(attempt => [key(attempt.route), attempt]));
+    const discovery: InterfaceDiscovery = {strategy: 'dom-v2', startedAt: previous?.startedAt ?? new Date().toISOString(),
+      finishedAt: '', stopped: false, limit: MAX_INTERFACE_DISCOVERY_ROUTES, attempts: [], pending: []};
+    const seen = new Set(resume ? this.screens.filter(screen => screen.state === 'page').map(screen => key(screen.route)) : []);
+    const skipped = new Set(resume ? this.capture?.workflowReport?.filter(item => item.action === SKIP_TERMS_NOTICE && item.status === 'skipped').map(item => key(item.route)) : []);
+    for (const route of skipped) seen.add(route);
+    for (const [route, attempt] of attempts) {
+      if (attempt.status !== 'failed') seen.add(route);
+    }
+    const queue = new Map<string, string>();
+    const chartRoutes = new Map<string, string>();
+    const enqueue = (routes: string[]) => {
+      for (const route of routes) {
+        const normalized = key(route);
+        const target = chartRoutes.get(normalized) ?? route;
+        if (seen.has(normalized) || queue.has(normalized) || /^#\/product-updates\//.test(target)) continue;
+        if (queue.size >= MAX_INTERFACE_DISCOVERY_ROUTES) break;
+        if (isInterfaceTraversalRoute(target) || chartRoutes.has(normalized)) queue.set(normalized, target);
       }
-      for(let i=0;i<queue.length&&discovery.attempts.length<discovery.limit&&!this.stopped;i++){
-        const route=queue[i];if(seen.has(key(route)))continue;seen.add(key(route));
-        this.status.textContent=`Discovering ${discovery.attempts.length+1}/${discovery.limit}: ${route}`;
-        const attemptStarted=performance.now();
-        try{
-          const routeStarted=performance.now();let data;
-          for(let attempt=0;attempt<3;attempt++){try{data=await this.command(owned,'navigate',{route});break;}catch(error){if(attempt===0&&/only the application shell|empty mount|retained the previous page|did not settle|different route/i.test(String(error))&&chrome.tabs.reload){
-            await chrome.tabs.update(owned,{url:origin+'/'+route});await chrome.tabs.reload(owned);
-            for(let ready=0;ready<8;ready++)try{data=await this.command(owned,'capture',{expected:route,state:'page'});data.navigation='reload';break;}catch(reloadError){if(!/receiving end|connection|message port/i.test(String(reloadError))||ready===7)throw reloadError;await new Promise(resolve=>setTimeout(resolve,300));}
-            break;
+    };
+    const updateDiscovery = () => {
+      discovery.attempts = [...attempts.values()];
+      discovery.pending = [...queue].filter(([route]) => !seen.has(route)).map(([, route]) => safeRoute(route)!);
+      discovery.finishedAt = new Date().toISOString();
+      discovery.stopped = this.stopped || discovery.pending.length > 0;
+    };
+    let source: Awaited<ReturnType<InterfaceCaptureController['active']>> | undefined;
+    let started = false;
+    let emptyFailures = 0;
+    let noticeBlocked = false;
+    let passAttempts = 0;
+    let runNote = '';
+    let finalStatus = '';
+
+    try {
+      source = await this.active();
+      const tab = source;
+      const origin = new URL(tab.url).origin;
+      if (resume && this.capture?.sourceOrigin !== origin) throw new Error('Resume must use the same tenant.');
+      const wantsScreenshots = document.querySelector<HTMLInputElement>('#interface-route-screenshots')!.checked;
+      const includeChart = document.querySelector<HTMLInputElement>('#interface-current-chart')!.checked;
+      const exploreDialogs = document.querySelector<HTMLInputElement>('#interface-auto-dialogs')!.checked &&
+        document.querySelector<HTMLSelectElement>('#interface-collection-depth')?.value !== 'inventory';
+      const {screen: initial}: {screen: CapturedScreen} = await this.command(tab.id, 'capture', {blockNativeDialogs: true});
+      const screenshot = async (screen: CapturedScreen) => {
+        await chrome.tabs.update(tab.id, {active: true});
+        await this.screenshot(tab, screen);
+      };
+      if (wantsScreenshots) {
+        try { await screenshot(initial); }
+        catch (error) {
+          throw new Error(`Screenshot access is required for this run. Open AC Tools from Chrome’s toolbar on the AlayaCare source tab, then retry. Or turn off route screenshots for a structural run. ${String(error)}`);
+        }
+      }
+
+      if (!resume) {
+        this.beginRun(origin);
+        this.remember(origin, initial);
+        attempts.set(key(initial.route), {route: initial.route, status: 'captured', actualRoute: initial.route, navigation: 'initial'});
+        seen.add(key(initial.route));
+        passAttempts += 1;
+      }
+      this.discovery = discovery;
+      this.capture!.coverage.discovery = discovery;
+      const collectChartRoutes = async () => {
+        const {routes} = await this.command(tab.id, 'chart-routes');
+        for (const route of routes ?? []) chartRoutes.set(key(route), route);
+      };
+      if (includeChart) await collectChartRoutes();
+      enqueue(previous?.pending ?? []);
+      enqueue(previous?.attempts.filter(attempt => attempt.status === 'failed').map(attempt => attempt.route) ?? []);
+      enqueue([...chartRoutes.values()]);
+      enqueue(initial.navigationRoutes ?? initial.links.map(link => link.route));
+      if (document.querySelector<HTMLInputElement>('#interface-baseline-routes')!.checked && this.baseline) enqueue(this.baseline.coverage.routes);
+      if (document.querySelector<HTMLInputElement>('#interface-known-routes')!.checked) enqueue(KNOWN_INTERFACE_ROUTES);
+      updateDiscovery();
+
+      await this.command(tab.id, 'start', {recordStates: false});
+      started = true;
+      this.explorationTab = tab.id;
+      const explore = async (route: string) => {
+        if (!exploreDialogs || this.stopped || this.screens.length >= MAX_INTERFACE_SCREENS) return;
+        try { this.ingest(origin, await this.command(tab.id, 'explore')); }
+        catch (error) { this.reportWorkflowFailure(route, 'Capture reviewed dialogs', error); }
+      };
+      if (!resume) await explore(initial.route);
+
+      for (const [normalized, route] of queue) {
+        if (seen.has(normalized)) continue;
+        if (this.stopped || passAttempts >= 300 || this.screens.length >= MAX_INTERFACE_SCREENS ||
+            (!attempts.has(normalized) && attempts.size >= MAX_INTERFACE_DISCOVERY_ROUTES)) break;
+        if (origin === UAT_ORIGIN && DATA_EXPLORATION_ROUTES.has(normalized)) {
+          this.reportWorkflow(normalized, SKIP_TERMS_NOTICE, 'skipped', 'This Data Exploration entry point led to a terms notice in Northern Health UAT.');
+          skipped.add(normalized);
+          seen.add(normalized);
+          attempts.delete(normalized);
+          updateDiscovery();
+          this.checkpoint();
+          continue;
+        }
+        passAttempts += 1;
+        this.status.textContent = `Discovering ${passAttempts}/300 this pass · ${safeRoute(route)}`;
+        const startedAt = performance.now();
+        let leavePending = false;
+        try {
+          const {screen, navigation} = await this.navigateForCapture(tab.id, origin, route);
+          if (!screen) throw new Error('No settled screen returned.');
+          seen.add(key(screen.route));
+          this.remember(origin, screen);
+          attempts.set(normalized, {route: safeRoute(route)!, status: normalized === key(screen.route) ? 'captured' : 'redirected',
+            actualRoute: screen.route, durationMs: Math.round(performance.now() - startedAt), navigation});
+          emptyFailures = 0;
+          if (wantsScreenshots) {
+            try {
+              await screenshot(screen);
+              this.remember(origin, screen);
+            } catch (error) {
+              this.reportWorkflowFailure(screen.route, 'Capture viewport screenshot', error);
+              this.stopped = true;
+              runNote = 'Screenshot failed. Page structure was saved. Resume with screenshots off to continue.';
+            }
           }
-          if(attempt===2||!/receiving end|connection|message port/i.test(String(error)))throw error;await new Promise(resolve=>setTimeout(resolve,300));}}
-          if(!data?.screen)throw new Error('No settled screen returned.');
-          const actual=data.screen.route;await takeScreenshot(data.screen,{...tab,id:owned});this.remember(origin,data.screen);seen.add(key(actual));emptyFailures=0;
-          discovery.attempts.push({route:safeRoute(route)!,status:key(safeRoute(route)!)===key(actual)?'captured':'redirected',actualRoute:actual,durationMs:Math.round(performance.now()-routeStarted),navigation:data.navigation??'hash'});
-          if(document.querySelector<HTMLInputElement>('#interface-auto-dialogs')!.checked && document.querySelector<HTMLSelectElement>('#interface-collection-depth')?.value !== 'inventory'){this.explorationTab=owned;const result=await this.command(owned,'explore');this.ingest(origin,result);this.explorationTab=undefined;}
-          if(chartRoutes.has(route)){const context=await this.command(owned,'chart-routes');for(const target of context.routes??[])chartRoutes.add(target);enqueue([...chartRoutes]);}
-          enqueue(data.screen.navigationRoutes??data.screen.links.map((l:{route:string})=>l.route));
-        }catch(error){discovery.attempts.push({route:safeRoute(route)!,status:'failed',error:String(error).slice(0,1000),durationMs:Math.round(performance.now()-attemptStarted)});if(/only the application shell|empty mount|retained the previous page content/i.test(String(error)))emptyFailures++;else emptyFailures=0;if(emptyFailures>=3||/native dialog is still open|Screenshot capture stopped/i.test(String(error))){this.stopped=true;runNote=emptyFailures>=3?'Stopped after three consecutive pages without native content; remaining routes are pending.':'Stopped on a native notice or screenshot failure; remaining routes are pending.';break;}}
+          enqueue(screen.navigationRoutes ?? screen.links.map(link => link.route));
+          if (chartRoutes.has(normalized) && !this.stopped) {
+            await collectChartRoutes();
+            enqueue([...chartRoutes.values()]);
+          }
+          await explore(screen.route);
+        } catch (error) {
+          const message = String(error);
+          if (attempts.get(normalized)?.status !== 'captured' && attempts.get(normalized)?.status !== 'redirected') {
+            leavePending = /native dialog is still open/i.test(message);
+            noticeBlocked = leavePending || /native dialog opened on this route/i.test(message);
+            if (!leavePending) {
+              attempts.set(normalized, {route: safeRoute(route)!, status: 'failed', error: message.slice(0, 1000),
+                durationMs: Math.round(performance.now() - startedAt)});
+            }
+            emptyFailures = /only the application shell|empty mount|retained the previous page content/i.test(message) ? emptyFailures + 1 : 0;
+            if (emptyFailures >= 3 || noticeBlocked) {
+              this.stopped = true;
+              runNote = noticeBlocked
+                ? 'Close or cancel the native notice in AlayaCare, then resume.'
+                : 'Stopped after three pages without native content.';
+            }
+          } else {
+            this.reportWorkflowFailure(safeRoute(route)!, 'Discover related pages', error);
+          }
+        } finally {
+          if (!leavePending) seen.add(normalized);
+          updateDiscovery();
+          this.checkpoint();
+        }
       }
-      discovery.pending=queue.filter(route=>!seen.has(key(route))).map(route=>safeRoute(route)!);discovery.stopped=this.stopped;discovery.finishedAt=new Date().toISOString();
-      if(this.capture){this.capture.coverage.discovery=discovery;this.capture.requests.push(...discovery.attempts.filter(a=>a.status==='failed').map(a=>({captureFailure:{route:a.route,error:a.error}})));}
-      const failed=discovery.attempts.filter(a=>a.status==='failed').length;
-      this.status.textContent=`${this.stopped?'Stopped.':'Discovery finished.'} ${this.screens.length} states saved; ${failed} failed routes; ${discovery.pending.length} pending. ${runNote} Export the update bundle before closing this panel.`;
-      const recorded=await this.command(owned,'stop');if(this.capture)this.capture.requests.push(...recorded.requests,...(recorded.failures??[]).filter((failure:{error?:string})=>!discovery.attempts.some(attempt=>attempt.status==='failed'&&attempt.error===failure.error)).map((captureFailure:unknown)=>({captureFailure})));
-      this.collectedAssets={...await this.command(owned,'assets'),origin};await this.collectVisuals(owned);
-    }catch(error){discovery.finishedAt=new Date().toISOString();discovery.stopped=this.stopped;discovery.pending=queue.filter(route=>!seen.has(key(route))).map(route=>safeRoute(route)!);if(this.capture&&ownsRun)this.capture.coverage.discovery=discovery;this.status.textContent=String(error);}
-    finally{clearTimeout(this.checkpointTimer);this.checkpointTimer=undefined;if(this.capture?.run&&ownsRun)this.capture.run.finishedAt=new Date().toISOString();if(owned&&!reusedSource)await chrome.tabs.remove(owned).catch(()=>undefined);if(owned&&reusedSource&&startingRoute&&(isInterfaceTraversalRoute(startingRoute)||isInterfaceChartRoute(startingRoute)))try{await this.command(owned,'navigate',{route:startingRoute});}catch(error){if(this.capture)this.capture.workflowReport=[...(this.capture.workflowReport??[]),{route:safeRoute(startingRoute)!,action:'Restore source page',status:'failed',reason:String(error).slice(0,1000)}];this.status.textContent+=' The source page could not be restored; inspect the native tab (a notice may still be open).';}this.explorationTab=undefined;this.busy=false;await this.saveArchive();}
+
+      const failures = discovery.attempts.filter(attempt => attempt.status === 'failed').length;
+      if (!runNote && discovery.pending.length) {
+        runNote = this.screens.length >= MAX_INTERFACE_SCREENS || attempts.size >= MAX_INTERFACE_DISCOVERY_ROUTES
+          ? 'Archive limit reached. Export before starting another archive.'
+          : 'Use Resume to continue the same archive.';
+      }
+      finalStatus = `${this.screens.length} states saved, ${failures} failed routes, ${discovery.pending.length} pending.${skipped.size ? ` ${skipped.size} terms-gated ${skipped.size === 1 ? 'route' : 'routes'} skipped.` : ''} ${runNote}`;
+    } catch (error) {
+      finalStatus = String(error);
+    } finally {
+      clearTimeout(this.checkpointTimer);
+      this.checkpointTimer = undefined;
+      if (this.discovery === discovery) {
+        updateDiscovery();
+        if (this.capture?.run) this.capture.run.finishedAt = discovery.finishedAt;
+      }
+      if (source && started) {
+        try {
+          await this.collectRecordedRequests(source.id);
+        } catch (error) {
+          this.reportWorkflowFailure(safeRoute(new URL(source.url).hash)!, 'Collect response shapes', error);
+        }
+        try {
+          this.collectedAssets = {...await this.command(source.id, 'assets'), origin: new URL(source.url).origin};
+          await this.collectVisuals(source.id);
+        } catch (error) {
+          this.reportWorkflowFailure(safeRoute(new URL(source.url).hash)!, 'Collect source assets', error);
+        }
+        const startingRoute = new URL(source.url).hash;
+        if (noticeBlocked) {
+          this.reportWorkflow(safeRoute(startingRoute)!, 'Restore source page', 'skipped', 'A native notice needs to be closed first.');
+        } else if (isInterfaceTraversalRoute(startingRoute) || isInterfaceChartRoute(startingRoute)) {
+          try { await this.command(source.id, 'navigate', {route: startingRoute}); }
+          catch (error) {
+            this.reportWorkflowFailure(safeRoute(startingRoute)!, 'Restore source page', error);
+            finalStatus += ' The source page could not be restored. Inspect the native tab.';
+          }
+        }
+      }
+      this.status.textContent = finalStatus;
+      this.explorationTab = undefined;
+      this.busy = false;
+      await this.saveArchive();
+    }
+  }
+
+  private reportWorkflowFailure(route: string, action: string, error: unknown) {
+    this.reportWorkflow(route, action, 'failed', String(error));
+  }
+
+  private reportWorkflow(route: string, action: string, status: 'failed' | 'skipped', reason: string) {
+    if (!this.capture) return;
+    this.capture.workflowReport = [...(this.capture.workflowReport ?? []), {route, action, status,
+      reason: reason.slice(0, 1000)}].slice(-2000);
+  }
+
+  private async collectRecordedRequests(tabId: number) {
+    const recorded = await this.command(tabId, 'stop');
+    this.capture?.requests.push(...recorded.requests, ...(recorded.failures ?? []).map((failure: unknown) => ({captureFailure: failure})));
+  }
+
+  private async navigateForCapture(tabId: number, origin: string, route: string) {
+    const missingReceiver = (error: unknown) => /receiving end|connection|message (?:port|channel)/i.test(String(error));
+    try {
+      return await this.command(tabId, 'navigate', {route}) as {screen: CapturedScreen; navigation?: 'dom' | 'hash'};
+    } catch (error) {
+      if (!chrome.tabs.reload || !/only the application shell|empty mount|retained the previous page|did not settle|different route/i.test(String(error))) {
+        if (!missingReceiver(error)) throw error;
+        for (let retry = 0; retry < 2; retry += 1) {
+          await new Promise(resolve => setTimeout(resolve, 300));
+          try { return await this.command(tabId, 'navigate', {route}) as {screen: CapturedScreen; navigation?: 'dom' | 'hash'}; }
+          catch (retryError) {
+            if (!missingReceiver(retryError) || retry === 1) throw retryError;
+          }
+        }
+        throw error;
+      }
+      try { await this.collectRecordedRequests(tabId); }
+      catch (recordingError) { this.reportWorkflowFailure(safeRoute(route)!, 'Collect response shapes before reloading', recordingError); }
+      await chrome.tabs.update(tabId, {url: origin + '/' + route});
+      await chrome.tabs.reload(tabId);
+      for (let retry = 0; retry < 8; retry += 1) {
+        try {
+          const {screen}: {screen: CapturedScreen} = await this.command(tabId, 'capture', {expected: route, state: 'page', blockNativeDialogs: true});
+          try { await this.command(tabId, 'start', {recordStates: false}); }
+          catch (recordingError) { this.reportWorkflowFailure(safeRoute(route)!, 'Resume response recording', recordingError); }
+          return {screen, navigation: 'reload' as const};
+        } catch (retryError) {
+          if (!missingReceiver(retryError) || retry === 7) throw retryError;
+          await new Promise(resolve => setTimeout(resolve, 300));
+        }
+      }
+      throw error;
+    }
   }
   private async loadBaseline(event:Event){try{const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;if(file.size>50*1024*1024)throw new Error('Capture must be smaller than 50 MB.');this.baseline=readInterfaceArchive(new Uint8Array(await file.arrayBuffer()));this.baselinePinned=true;this.status.textContent=`Baseline loaded: ${this.baseline.coverage.routes.length} routes. Capture states to compare.`;}catch(error){this.status.textContent=String(error);}}
   private async collectVisuals(tab:number){

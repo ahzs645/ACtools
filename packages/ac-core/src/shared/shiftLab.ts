@@ -117,6 +117,68 @@ export function parseShiftLabRegistry(value: unknown): ShiftLabRegistry {
   };
 }
 
+export function mergeShiftLabBackup(current: ShiftLabRegistry, value: unknown) {
+  const backup = value as Partial<ShiftLabRegistry> | null;
+  if (backup?.schemaVersion !== SHIFT_LAB_SCHEMA_VERSION ||
+      !Array.isArray(backup.rulesets) || !Array.isArray(backup.shifts)) {
+    throw new Error("Choose a Shift Lab registry JSON exported by AC Tools.");
+  }
+  const text = (value: unknown): value is string => typeof value === "string" && Boolean(value.trim());
+  const empty = (value: unknown) => Array.isArray(value) && value.length === 0;
+  const id = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
+  const rulesetIds = new Set<string>();
+  for (const item of backup.rulesets) {
+    if (!item || item.kind !== "ac-tools/shift-ruleset" || item.schemaVersion !== SHIFT_LAB_SCHEMA_VERSION ||
+        item.storageScope !== "extension-local" || typeof item.rulesetId !== "string" || !/^R\d{10}$/.test(item.rulesetId) || rulesetIds.has(item.rulesetId) ||
+        !text(item.name) || !text(item.createdAt) || !empty(item.rules) ||
+        [item.overtimeApproved, item.ignoreCapacity, item.ignoreFatigue, item.canShiftSwap].some(flag => typeof flag !== "boolean")) {
+      throw new Error("The backup contains an invalid or duplicate Shift Lab ruleset.");
+    }
+    rulesetIds.add(item.rulesetId);
+  }
+  const shiftIds = new Set<string>();
+  for (const item of backup.shifts) {
+    const location = item?.serviceLocation;
+    const relationships = item?.relationships;
+    const audit = item?.audit;
+    if (!item || item.kind !== "ac-tools/shift-scenario" || item.schemaVersion !== SHIFT_LAB_SCHEMA_VERSION ||
+        item.storageScope !== "extension-local" || item.alayaCareNativeRecordCreated !== false ||
+        typeof item.occurrenceId !== "string" || !/^S\d{10}$/.test(item.occurrenceId) || shiftIds.has(item.occurrenceId) ||
+        ![item.shiftName, item.office, item.startLocal, item.endLocal, item.timezone, item.pattern, item.expiresAfter, item.shiftCode, item.createdAt].every(text) ||
+        [item.costCenter, item.swapEvent].some(value => value !== undefined && !text(value)) ||
+        (item.rulesetId !== undefined && !rulesetIds.has(item.rulesetId)) ||
+        !["Approved", "Not approved", "Ruleset"].includes(item.overtimeEligibility) ||
+        !Number.isFinite(item.durationHours) || item.durationHours <= 0 || item.durationHours > 24 ||
+        !Number.isFinite(item.payDurationHours) || item.payDurationHours <= 0 || item.payDurationHours > item.durationHours ||
+        !location || location.type !== "CustomerStaffingPosition" || !id(location.accountId) || !id(location.branchId) ||
+        (location.staffingId !== undefined && !id(location.staffingId)) || !text(location.label) ||
+        typeof location.tenantOrigin !== "string" || !/^https:\/\/[a-z0-9.-]+\.uat\.alayacare\.(?:ca|com|cloud)$/i.test(location.tenantOrigin) ||
+        !audit || ![audit.intakeAt, audit.intakeUser, audit.changedAt, audit.changedUser].every(text) ||
+        relationships?.allowsServiceLocationOverlap !== true ||
+        ![relationships.clientCohorts, relationships.clientVisits, relationships.employeeCohorts,
+          relationships.employeeAvailability, relationships.employeeAssignments].every(empty)) {
+      throw new Error("The backup contains an invalid, linked, or duplicate Shift Lab scenario.");
+    }
+    shiftIds.add(item.occurrenceId);
+  }
+
+  const existingRules = new Map(current.rulesets.map(item => [item.rulesetId,item]));
+  const existingShiftIds = new Set(current.shifts.map(item => item.occurrenceId));
+  const rulesets = backup.rulesets.filter(item => !existingRules.has(item.rulesetId));
+  // A shift must never be attached to a different ruleset just because its ID matches.
+  const conflictingRules = new Set(backup.rulesets.filter(item => {
+    const existing = existingRules.get(item.rulesetId);
+    return existing && !Object.keys(item).every(key => JSON.stringify(item[key as keyof ShiftRulesetRecord]) === JSON.stringify(existing[key as keyof ShiftRulesetRecord]));
+  }).map(item => item.rulesetId));
+  const shifts = backup.shifts.filter(item => !existingShiftIds.has(item.occurrenceId) && !conflictingRules.has(item.rulesetId ?? ""));
+  return {
+    registry: {schemaVersion: SHIFT_LAB_SCHEMA_VERSION, rulesets: [...current.rulesets, ...rulesets], shifts: [...current.shifts, ...shifts]},
+    addedRulesets: rulesets.length,
+    addedShifts: shifts.length,
+    skipped: backup.rulesets.length + backup.shifts.length - rulesets.length - shifts.length
+  };
+}
+
 export function nextScenarioIdentifier(prefix: "S" | "R", existing: string[]): string {
   const values = existing
     .filter((value) => new RegExp(`^${prefix}\\d{10}$`).test(value))

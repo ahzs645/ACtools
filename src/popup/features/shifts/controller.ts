@@ -7,6 +7,7 @@ import {
   buildNativeVisitReadiness,
   calculateShiftDurationHours,
   evaluateShiftFixture,
+  mergeShiftLabBackup,
   nextScenarioIdentifier,
   parseShiftLabRegistry,
   validateScenarioIdentifier,
@@ -24,6 +25,8 @@ export class ShiftLabController {
   private registry: ShiftLabRegistry = structuredClone(EMPTY_SHIFT_LAB_REGISTRY);
   private selectedLocation: ShiftServiceLocation | null = null;
   private lastShift: ShiftScenarioRecord | null = null;
+  private restoring = false;
+  private storageWrites = Promise.resolve();
 
   private readonly confirm = getElement<HTMLInputElement>("#shift-lab-uat-confirm");
   private readonly locationQuery = getElement<HTMLInputElement>("#shift-location-search-input");
@@ -70,6 +73,7 @@ export class ShiftLabController {
   private readonly shiftList = getElement<HTMLElement>("#shift-scenario-list");
   private readonly exportShiftButton = getElement<HTMLButtonElement>("#shift-export-last");
   private readonly exportRegistryButton = getElement<HTMLButtonElement>("#shift-export-registry");
+  private readonly restoreRegistryInput = getElement<HTMLInputElement>("#shift-restore-registry");
 
   async init(): Promise<void> {
     this.confirm.addEventListener("change", () => this.updateSearchAvailability());
@@ -99,6 +103,7 @@ export class ShiftLabController {
     this.exportRegistryButton.addEventListener("click", () => {
       downloadJson(this.registry, `ac-tools-shift-lab-${new Date().toISOString().slice(0, 10)}.json`);
     });
+    this.restoreRegistryInput.addEventListener("change", () => void this.restoreRegistry());
     await this.hydrate();
     this.updateSearchAvailability();
     this.updateDuration();
@@ -207,6 +212,7 @@ export class ShiftLabController {
   }
 
   private async saveRuleset(): Promise<void> {
+    if (this.restoring) return;
     try {
       const rulesetId = validateScenarioIdentifier(this.rulesetId.value, "R");
       const name = this.rulesetName.value.trim();
@@ -243,6 +249,7 @@ export class ShiftLabController {
   }
 
   private async saveShift(): Promise<void> {
+    if (this.restoring) return;
     try {
       if (!this.selectedLocation) {
         throw new Error("Search for and select an active UAT service location.");
@@ -325,8 +332,34 @@ export class ShiftLabController {
     }
   }
 
-  private async persist(): Promise<void> {
-    await popupStorage.local.set(SHIFT_LAB_STORAGE_KEY, this.registry);
+  private persist(): Promise<void> {
+    const registry = structuredClone(this.registry);
+    const write = this.storageWrites.then(() => popupStorage.local.set(SHIFT_LAB_STORAGE_KEY, registry));
+    this.storageWrites = write.catch(() => {});
+    return write;
+  }
+
+  private async restoreRegistry(): Promise<void> {
+    const file = this.restoreRegistryInput.files?.[0];
+    if (!file || this.restoring) return;
+    this.restoring = true;
+    this.restoreRegistryInput.disabled = true;
+    try {
+      if (file.size > 10_000_000) throw new Error("Choose a registry file under 10 MB.");
+      const value: unknown = JSON.parse(await file.text());
+      await this.storageWrites;
+      const current = parseShiftLabRegistry(await popupStorage.local.get(SHIFT_LAB_STORAGE_KEY));
+      const {registry, addedShifts, addedRulesets, skipped} = mergeShiftLabBackup(current, value);
+      if (addedShifts || addedRulesets) await popupStorage.local.set(SHIFT_LAB_STORAGE_KEY, registry);
+      await this.hydrate();
+      this.setSummary(`Restored ${addedShifts} shifts and ${addedRulesets} rulesets locally. Skipped ${skipped} existing or conflicting entries.`, "success");
+    } catch (error) {
+      this.setSummary(formatError(error), "error");
+    } finally {
+      this.restoring = false;
+      this.restoreRegistryInput.value = "";
+      this.restoreRegistryInput.disabled = false;
+    }
   }
 
   private updateDuration(): void {
@@ -488,6 +521,7 @@ export class ShiftLabController {
   }
 
   private async deleteRuleset(rulesetId: string): Promise<void> {
+    if (this.restoring) return;
     if (this.registry.shifts.some((item) => item.rulesetId === rulesetId)) {
       this.setSummary(`Ruleset ${rulesetId} is referenced by a saved shift and cannot be deleted.`, "error");
       return;
@@ -501,6 +535,7 @@ export class ShiftLabController {
   }
 
   private async deleteShift(occurrenceId: string): Promise<void> {
+    if (this.restoring) return;
     if (!window.confirm(`Delete local shift fixture ${occurrenceId}? This does not affect AlayaCare.`)) return;
     this.registry.shifts = this.registry.shifts.filter((item) => item.occurrenceId !== occurrenceId);
     this.lastShift = this.registry.shifts.at(-1) ?? null;

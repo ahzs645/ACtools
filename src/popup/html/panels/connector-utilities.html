@@ -241,7 +241,9 @@
       <select id="connector-health-scenario" class="input"></select>
     </label>
     <button id="connector-load-health" type="button" class="button button--primary" title="Load schedule and execution metadata for the selected scenario">Load health</button>
+    <button id="connector-export-health" type="button" class="button button--secondary" disabled>Download health report</button>
     <div id="connector-health-summary" class="connector-metric-grid" aria-live="polite"><p class="utility-card__summary">Choose a scenario to inspect it.</p></div>
+    <div id="connector-health-warnings" aria-live="polite"></div>
     <div id="connector-health-runs" class="connector-list"></div>
     <a id="connector-open-history" class="button button--secondary connector-link-button" href="#" target="_blank" rel="noreferrer" hidden title="Open the Connector execution history in a new tab">Open history</a>
   </section>

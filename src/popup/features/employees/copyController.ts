@@ -124,14 +124,15 @@ export class EmployeeCopyController {
       for (const option of mapping.options) {
         const element = document.createElement("option");
         element.value = String(option.id);
-        element.textContent = option.name;
+        element.textContent = `${option.name} (ID ${option.id})`;
         element.selected = option.id === mapping.targetId;
         select.append(element);
       }
       select.addEventListener("change", () => this.updateExecuteAvailability());
       row.append(source, select);
       card.append(row);
-      if (mapping.targetId === null && mapping.kind === "groups") {
+      if (mapping.targetId === null && mapping.kind === "groups" &&
+          !mapping.options.some(option => option.name.toLocaleLowerCase() === mapping.sourceName.toLocaleLowerCase())) {
         const support = document.createElement("a");
         support.href = this.options.getSupportUrl(plan.origin);
         support.target = "_blank";

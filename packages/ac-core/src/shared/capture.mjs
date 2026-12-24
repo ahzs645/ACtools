@@ -48,9 +48,15 @@ export function indexPath(page = 1, { includeArchived = false } = {}) {
   if (includeArchived) query.append("status[]", "archived");
   return `${FORM_PATH}?${query}`;
 }
-export function versionsPath(schemaId) {
+const HISTORY_PAGE_SIZE = 200;
+const MAX_HISTORY_PAGES = 50;
+
+export function versionsPath(schemaId, page = 1) {
   if (typeof schemaId !== "string" || !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(schemaId)) throw new Error("Invalid form schema ID.");
-  return `${FORM_PATH}?${new URLSearchParams({ schema_id: schemaId, include_subform: "true", include_order: "true", asc: "false", with_subforms: "false", count: "200" })}`;
+  if (!Number.isSafeInteger(page) || page < 1 || page > MAX_HISTORY_PAGES) throw new Error("Invalid version history page.");
+  const query = new URLSearchParams({ schema_id: schemaId, include_subform: "true", include_order: "true", asc: "false", with_subforms: "false", count: String(HISTORY_PAGE_SIZE) });
+  if (page > 1) query.set("page", String(page));
+  return `${FORM_PATH}?${query}`;
 }
 
 /** Self-contained because Chrome serializes this function into the clicked tab. */
@@ -82,7 +88,11 @@ export async function readDefinitionInPage(path) {
       return JSON.stringify(actual) === JSON.stringify(values) || key === "status[]" && JSON.stringify(actual) === JSON.stringify(["draft", "active", "archived"]);
     });
   const historyExpected = { include_subform: "true", include_order: "true", asc: "false", with_subforms: "false", count: "200" };
-  const isHistory = url.pathname === base && keys.length === 6 && /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(url.searchParams.get("schema_id") ?? "") && url.searchParams.getAll("schema_id").length === 1 && Object.entries(historyExpected).every(([key, value]) => JSON.stringify(url.searchParams.getAll(key)) === JSON.stringify([value]));
+  const historyPages = url.searchParams.getAll("page");
+  const isHistory = url.pathname === base && keys.length === 6 + historyPages.length &&
+    (historyPages.length === 0 || (historyPages.length === 1 && /^(?:[2-9]|[1-4][0-9]|50)$/.test(historyPages[0]))) &&
+    /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(url.searchParams.get("schema_id") ?? "") &&
+    url.searchParams.getAll("schema_id").length === 1 && Object.entries(historyExpected).every(([key, value]) => JSON.stringify(url.searchParams.getAll(key)) === JSON.stringify([value]));
   if (!isDetail && !isIndex && !isHistory && !isCatalog) throw new Error("Unsupported definition route.");
   const response = await fetch(url.href, { method: "GET", credentials: "same-origin", redirect: "error", cache: "no-store" });
   if (!response.ok) throw new Error(`Definition request failed (HTTP ${response.status}).`);
@@ -122,7 +132,7 @@ export function linkedFormIds(definition) {
 
 function definitionWithoutActors(raw) {
   // Form author identities are not needed to reconstruct the definition.
-  const { create_user, update_user, create_user_id, update_user_id, ...definition } = raw;
+  const { create_user: _create_user, update_user: _update_user, create_user_id: _create_user_id, update_user_id: _update_user_id, ...definition } = raw;
   return structuredClone(definition);
 }
 
@@ -130,6 +140,35 @@ export async function definitionHash(definition) {
   const bytes = new TextEncoder().encode(JSON.stringify(definition));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function readVersionIndex(schemaId, read) {
+  const ids = new Set();
+  let count;
+  let pages = 1;
+  for (let page = 1; page <= pages; page += 1) {
+    const history = await read(versionsPath(schemaId, page));
+    if (!Array.isArray(history?.items) || history.items.length > HISTORY_PAGE_SIZE ||
+        !Number.isSafeInteger(history.count) || history.count < 0 || history.count > HISTORY_PAGE_SIZE * MAX_HISTORY_PAGES ||
+        !Number.isSafeInteger(history.total_pages) || history.total_pages < 0 || history.total_pages > MAX_HISTORY_PAGES) {
+      throw new Error("Invalid version index.");
+    }
+    if (page === 1) {
+      count = history.count;
+      pages = Math.max(1, history.total_pages);
+    }
+    if (history.count !== count || Math.max(1, history.total_pages) !== pages || (!history.items.length && count)) {
+      throw new Error("The version index changed during capture or returned an empty page.");
+    }
+    for (const version of history.items) {
+      if (version?.schema_id !== schemaId) throw new Error("Unexpected schema in version index.");
+      const id = formId(version.id);
+      if (ids.has(id)) throw new Error("Duplicate version in version index.");
+      ids.add(id);
+    }
+  }
+  if (ids.size !== count) throw new Error("Incomplete version index.");
+  return ids;
 }
 
 export async function captureDefinitions(rootIds, read, onProgress = () => {}, options = {}) {
@@ -157,15 +196,11 @@ export async function captureDefinitions(rootIds, read, onProgress = () => {}, o
       if (options.includeVersions && raw.schema_id != null && !visitedSchemas.has(raw.schema_id)) {
         visitedSchemas.add(raw.schema_id);
         try {
-          const history = await read(versionsPath(raw.schema_id));
-          if (!Array.isArray(history?.items) || !Number.isSafeInteger(history.count) || history.count !== history.items.length || !Number.isSafeInteger(history.total_pages) || history.total_pages < 0 || history.total_pages > 1) throw new Error("Incomplete version index.");
-          for (const version of history.items) {
-            if (version.schema_id !== raw.schema_id) throw new Error("Unexpected schema in version index.");
-            const versionId = formId(version.id);
+          for (const versionId of await readVersionIndex(raw.schema_id, read)) {
             if (!visited.has(versionId)) pending.push(versionId);
           }
         } catch {
-          failures.push({ id, reason: "Version history could not be fully captured; the observed history endpoint is limited to 200 versions per schema." });
+          failures.push({ id, reason: "Version history could not be fully captured. A page was unavailable, the index changed, or the 50-page limit was exceeded." });
         }
       }
     } catch {

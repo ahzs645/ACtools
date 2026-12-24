@@ -1,6 +1,6 @@
 {
   "name": "ac-tools",
-  "version": "0.7.9",
+  "version": "0.7.12",
   "private": true,
   "type": "module",
   "description": "Chrome extension toolkit for AlayaCare scheduling and rotation workflows.",
@@ -28,6 +28,7 @@
     "vite": "^7.1.0"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
     "fflate": "^0.8.3",
     "pdfjs-dist": "^6.2.108"
   },

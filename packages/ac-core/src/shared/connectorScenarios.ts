@@ -215,9 +215,10 @@ export interface ConnectorScenarioHealth {
   tenantOrigin: string;
   teamId: number;
   scenario: ConnectorScenarioListItem;
-  incompleteExecutionCount: number;
+  incompleteExecutionCount?: number;
   runs: ConnectorScenarioRun[];
   historyUrl: string;
+  warnings: string[];
 }
 
 export type ConnectorAuditSeverity = "danger" | "warning" | "info";

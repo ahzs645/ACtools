@@ -22,14 +22,6 @@ export type ClientChartMedicationImport = Record<string, unknown>;
 export type ClientChartRawImport = Record<string, unknown>;
 
 export interface ClientChartProfileImport {
-  preferred_name?: string;
-  address?: string;
-  address_line_2?: string;
-  city?: string;
-  county?: string;
-  state?: string;
-  zip?: string;
-  country?: string;
   language?: string;
   timezone?: string;
   emergency_response_level?: string;
@@ -82,8 +74,6 @@ export interface ClientChartImportPreview {
   suggestedLastName: string;
   birthday?: string;
   suggestedGender: "M" | "F" | "O";
-  suggestedEmail?: string;
-  suggestedPhoneMain?: string;
   sourceGroupNames: string[];
   profile: ClientChartImportSectionPreview<ClientChartProfileImport>;
   targetStatus?: string;
@@ -211,8 +201,6 @@ export function buildClientChartImportPreview(value: unknown): ClientChartImport
     suggestedLastName: `${lastName || "Clone"} Copy`,
     birthday: readString(demographics?.birthday),
     suggestedGender: normalizeGender(demographics?.gender),
-    suggestedEmail: readString(demographics?.email) ?? readString(overview?.email),
-    suggestedPhoneMain: readString(demographics?.phone_main) ?? readString(overview?.phone_main),
     sourceGroupNames: readStringArray(overview?.groups),
     profile: { available: Object.keys(profile).length > 0, recordCount: Object.keys(profile).length, data: profile },
     targetStatus: readString(overview?.status),
@@ -237,6 +225,7 @@ export function buildClientChartImportPreview(value: unknown): ClientChartImport
     omittedIdentityFields: [
       "source client/profile/GUID identifiers",
       "external ID and health card",
+      "source address, preferred name, email and telephone",
       "attachments and attachment contents",
       "source record IDs, audit authors, timestamps, and document versions"
     ]
@@ -287,30 +276,22 @@ function hasFormSubmissionData(form: Record<string, unknown>): boolean {
   );
 }
 
-function sanitizeProfileForImport(
-  demographics: Record<string, unknown> | undefined,
-  overview: Record<string, unknown> | undefined
+export function sanitizeProfileForImport(
+  demographics: unknown,
+  overview?: Record<string, unknown>
 ): ClientChartProfileImport {
-  const address = readRecord(demographics?.full_address) ?? readRecord(overview?.full_address);
+  const details = readRecord(demographics);
   const profile: ClientChartProfileImport = {};
   const fields: Array<[keyof ClientChartProfileImport, unknown]> = [
-    ["preferred_name", demographics?.preferred_name ?? overview?.preferred_name],
-    ["address", address?.address_line_1 ?? demographics?.address ?? overview?.address],
-    ["address_line_2", address?.address_line_2],
-    ["city", address?.city ?? demographics?.city ?? overview?.city],
-    ["county", address?.county],
-    ["state", address?.state ?? demographics?.state ?? overview?.state],
-    ["zip", address?.zip ?? demographics?.zip ?? overview?.zip],
-    ["country", address?.country ?? demographics?.country ?? overview?.country],
-    ["language", demographics?.language ?? overview?.language],
-    ["timezone", demographics?.timezone ?? overview?.effective_timezone],
-    ["emergency_response_level", demographics?.emergency_response_level ?? overview?.emergency_response_level]
+    ["language", details?.language ?? overview?.language],
+    ["timezone", details?.timezone ?? overview?.effective_timezone],
+    ["emergency_response_level", details?.emergency_response_level ?? overview?.emergency_response_level]
   ];
   for (const [key, value] of fields) {
     const text = readString(value);
     if (text) (profile as Record<string, unknown>)[key] = text;
   }
-  const tags = readStringArray(demographics?.tags_v2 ?? overview?.tags_v2);
+  const tags = readStringArray(details?.tags_v2 ?? overview?.tags_v2);
   if (tags.length > 0) profile.tags_v2 = tags;
   return profile;
 }

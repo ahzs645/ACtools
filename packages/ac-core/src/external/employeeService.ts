@@ -635,16 +635,15 @@ function buildMappingRows(
     .sort((a, b) => a.name.localeCompare(b.name));
   return (sources ?? []).map((source) => {
     const sourceName = source.name?.trim() || `#${source.id}`;
-    const exact = options.find(
-      (option) =>
-        option.name.toLocaleLowerCase() === sourceName.toLocaleLowerCase(),
-    );
+    const exact = new Set(options.filter(option => source.name &&
+      option.name.toLocaleLowerCase() === sourceName.toLocaleLowerCase()).map(option => option.id));
+    const targetId = exact.size === 1 ? [...exact][0] : null;
     return {
       kind,
       sourceId: source.id,
       sourceName,
-      targetId: exact?.id ?? null,
-      exactMatch: Boolean(exact),
+      targetId,
+      exactMatch: targetId !== null,
       options,
     };
   });

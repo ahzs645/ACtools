@@ -11,11 +11,11 @@ const compiled=await build({entryPoints:['src/popup/features/interfaceCapture/co
 const html=expandHtml(await readFile('src/popup/html/panels/interface-capture.html','utf8'),process.cwd());
 const screen={id:'one',route:'#/dashboard/v2/tasks',state:'page',capturedAt:'now',headings:['Tasks'],columns:['Name'],controls:[],links:[],tree:null,truncated:false,assets:[]};
 const flush=async()=>{await new Promise(r=>setTimeout(r,30));};
-function harness({visualAssets=[],screenshotFails=false,routeScreenshots=false,links=[],includeKnown=false,navigationFailure,reloadRecovery=false,storageGet=async()=>({})}={}){
+function harness({visualAssets=[],screenshotFails=false,routeScreenshots=false,links=[],includeKnown=false,navigationFailure,reloadRecovery=false,storageGet=async()=>({}),origin='https://uat.alayacare.ca'}={}){
  const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://extension.example.test'});
  const w=dom.window;w.indexedDB=new IDBFactory();w.document.querySelector('#interface-route-screenshots').checked=routeScreenshots;w.document.querySelector('#interface-collection-depth').value='deep';w.document.querySelector('#interface-known-routes').checked=includeKnown;w.document.querySelector('#interface-auto-dialogs').checked=false;w.document.querySelector('#interface-current-chart').checked=false;w.Blob=Blob;w.structuredClone=structuredClone;w.crypto.randomUUID=()=>crypto.randomUUID();const blobs=[];w.URL.createObjectURL=blob=>{blobs.push(blob);return 'blob:practice';};w.URL.revokeObjectURL=()=>{};w.HTMLAnchorElement.prototype.click=()=>{};
  const removed=[],commands=[],storageWrites=[];let route='#/dashboard/v2/tasks';let activeId=1;let screenshots=0;
- w.chrome={runtime:{getManifest:()=>({version:'test'}),getURL:path=>'chrome-extension://test/'+path},storage:{local:{get:storageGet,set:async value=>storageWrites.push(value)}},tabs:{query:async()=>[{id:activeId,windowId:1,url:'https://uat.alayacare.ca/'+route}],get:async()=>({url:'https://uat.alayacare.ca/'+route}),captureVisibleTab:async()=>{screenshots++;if(screenshotFails)throw new Error(typeof screenshotFails==='string'?screenshotFails:'Unavailable');return 'data:image/png;base64,YQ==';},create:async({url})=>{route=new URL(url).hash;activeId=2;return {id:2,windowId:1};},update:async(id,{url,active})=>{if(url)route=new URL(url).hash;if(active)activeId=id;},remove:async id=>removed.push(id),sendMessage:async(_id,{action,route:target})=>{commands.push(action);if(action==='navigate'){route=target;const error=navigationFailure?.(route);if(error)return {ok:false,error};}return {ok:true,data:action==='identity'?{route,viewport:{width:1420,height:955}}:action==='stop'?{requests:[{path:'/api/tasks',shape:'array'}],screens:[{...screen,id:'two',state:'Task dialog'}]}:action==='explore'?{screens:[{...screen,id:'dialog',state:'Add Form / opened'}],transitions:[],report:[]}:action==='chart-routes'?{routes:[]}:action==='visual-assets'?{visualAssets}:action==='assets'?{assets:[],failures:[]}:action==='start'?{}:{screen:{...screen,route,links},navigation:'dom'}};}}};
+ w.chrome={runtime:{getManifest:()=>({version:'test'}),getURL:path=>'chrome-extension://test/'+path},storage:{local:{get:storageGet,set:async value=>storageWrites.push(value)}},tabs:{query:async()=>[{id:activeId,windowId:1,url:origin+'/'+route}],get:async()=>({url:origin+'/'+route}),captureVisibleTab:async()=>{screenshots++;if(screenshotFails)throw new Error(typeof screenshotFails==='string'?screenshotFails:'Unavailable');return 'data:image/png;base64,YQ==';},create:async({url})=>{route=new URL(url).hash;activeId=2;return {id:2,windowId:1};},update:async(id,{url,active})=>{if(url)route=new URL(url).hash;if(active)activeId=id;},remove:async id=>removed.push(id),sendMessage:async(_id,{action,route:target})=>{commands.push(action);if(action==='navigate'){route=target;const error=navigationFailure?.(route);if(error)return {ok:false,error};}return {ok:true,data:action==='identity'?{route,viewport:{width:1420,height:955}}:action==='stop'?{requests:[{path:'/api/tasks',shape:'array'}],screens:[{...screen,id:'two',state:'Task dialog'}]}:action==='explore'?{screens:[{...screen,id:'dialog',state:'Add Form / opened'}],transitions:[],report:[]}:action==='chart-routes'?{routes:[]}:action==='visual-assets'?{visualAssets}:action==='assets'?{assets:[],failures:[]}:action==='start'?{}:{screen:{...screen,route,links},navigation:'dom'}};}}};
  if(reloadRecovery)w.chrome.tabs.reload=async()=>commands.push('reload-document');
  const api=w.eval(compiled.outputFiles[0].text+';InterfaceTest;');const downloads=[];new api.InterfaceCaptureController((content,type,name)=>downloads.push({content,type,name}));
  const click=id=>w.document.querySelector('#'+id).click();return {dom,w,click,downloads,blobs,removed,commands,storageWrites,screenshotCount:()=>screenshots};
@@ -76,6 +76,53 @@ test('three empty native pages stop traversal with explicit pending coverage',as
  h.click('capture-interface-routes');await flush();h.click('export-interface-capture');await flush();const capture=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
  assert.equal(capture.screens.length,1);assert.equal(capture.coverage.discovery.stopped,true);assert.equal(capture.coverage.discovery.attempts.filter(x=>x.status==='failed').length,3);assert.deepEqual(capture.coverage.discovery.pending,['#/settings/four']);assert.deepEqual(h.removed,[]);h.dom.window.close();
 });
+test('NH UAT discovery skips both Data Exploration routes and continues', async () => {
+ const gated=['#/dashboard/data-exploration','#/dashboard/data-exploration-2'], next='#/dashboard/v2/tasks';
+ const h=harness({origin:'https://northernhealth.uat.alayacare.ca',
+   links:[...gated.map(route=>({label:'Data Exploration',route})),{label:'Forms',route:'#/system-settings/forms'}],
+   navigationFailure:route=>gated.includes(route)?'This route must not be opened':undefined});
+ try {
+  h.click('capture-interface-routes');await flush();h.click('export-interface-capture');await flush();
+  const saved=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
+  assert.deepEqual(saved.coverage.routes,[next,'#/system-settings/forms']);
+  assert.deepEqual(saved.coverage.discovery.pending,[]);
+  assert.deepEqual(saved.workflowReport.filter(item=>item.status==='skipped').map(item=>item.route),gated);
+  assert(!saved.coverage.discovery.attempts.some(item=>gated.includes(item.route)));
+ } finally { h.dom.window.close(); }
+});
+test('resuming a saved run converts its failed Data Exploration retry into a skip', async () => {
+ const origin='https://northernhealth.uat.alayacare.ca', gated='#/dashboard/data-exploration-2', pending='#/system-settings/forms';
+ const capture=createInterfaceCapture(origin,[screen]);
+ capture.coverage.discovery={startedAt:'2026-12-07T18:17:10Z',finishedAt:'2026-12-07T18:19:00Z',stopped:true,limit:1500,
+   attempts:[{route:screen.route,status:'captured'},{route:gated,status:'failed',error:'A native dialog opened on this route.'}],pending:[pending]};
+ const {gzipSync,strToU8}=await import('fflate');
+ const checkpoint=Buffer.from(gzipSync(strToU8(JSON.stringify(capture)))).toString('base64');
+ const h=harness({origin,storageGet:async()=>({'ac-interface-checkpoint':checkpoint}),
+   navigationFailure:route=>route===gated?'The terms route must not be retried':undefined});
+ try {
+  await flush();
+  h.click('resume-interface-routes');await flush();h.click('export-interface-capture');await flush();
+  const saved=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
+  assert.deepEqual(saved.coverage.routes,[screen.route,pending]);
+  assert.deepEqual(saved.coverage.discovery.pending,[]);
+  assert(!saved.coverage.discovery.attempts.some(item=>item.route===gated));
+  assert(saved.workflowReport.some(item=>item.route===gated&&item.status==='skipped'));
+ } finally { h.dom.window.close(); }
+});
+test('a new native notice is attributed to its route and leaves the following route pending', async () => {
+ const denied='#/settings/notice', next='#/settings/after';
+ const h=harness({links:[{label:'Notice',route:denied},{label:'After',route:next}],
+   navigationFailure:route=>route===denied?'A native dialog opened on this route.':undefined});
+ try {
+  h.click('capture-interface-routes');await flush();h.click('export-interface-capture');await flush();
+  const saved=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
+  assert.deepEqual(saved.coverage.discovery.pending,[next]);
+  assert.equal(saved.coverage.discovery.attempts.find(item=>item.route===denied).status,'failed');
+  assert(!saved.screens.some(item=>item.route===denied));
+  assert(saved.workflowReport.some(item=>item.action==='Restore source page'&&item.status==='skipped'));
+  assert.equal(h.commands.filter(action=>action==='navigate').length,1);
+ } finally { h.dom.window.close(); }
+});
 test('legacy employee and facility record links are not added to the traversal queue',async()=>{
  const h=harness({links:[{label:'Employee',route:'#/employee/default/view/id/9j/'},{label:'Facility',route:'#/facilities/1ab'},{label:'Forms',route:'#/system-settings/forms'},{label:'Account setup',route:'#/login/setup-account'}]});
  h.click('capture-interface-routes');await flush();h.click('export-interface-capture');await flush();const capture=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
@@ -95,6 +142,28 @@ test('resume pending routes retains completed pages and the original run identit
  h.click('capture-interface-routes');await flush();h.click('export-interface-capture');await flush();const first=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
  h.click('resume-interface-routes');await flush();h.click('export-interface-capture');await flush();const after=readInterfaceArchive(new Uint8Array(await h.blobs[1].arrayBuffer()));
  assert.equal(after.run.id,first.run.id);assert.ok(after.screens.some(s=>s.route==='#/settings/four'));assert.equal(after.coverage.discovery.pending.length,0);h.dom.window.close();
+});
+
+test('discovery resumes beyond the first 300 attempts without recapturing completed routes', async () => {
+ const links = Array.from({length: 305}, (_, index) => ({label: String(index), route: '#/settings/fixture-' + index}));
+ const h = harness({links});
+ const exportCapture = async (button, blobIndex) => {
+  h.click(button);
+  for (let retry = 0; retry < 30 && !h.w.document.querySelector('#interface-capture-status').textContent.includes('pending.'); retry++) await flush();
+  h.click('export-interface-capture');
+  await flush();
+  return readInterfaceArchive(new Uint8Array(await h.blobs[blobIndex].arrayBuffer()));
+ };
+ try {
+  const first = await exportCapture('capture-interface-routes', 0);
+  assert.equal(first.coverage.discovery.attempts.length, 300);
+  assert.equal(first.coverage.discovery.pending.length, 6);
+  const completed = await exportCapture('resume-interface-routes', 1);
+  assert.equal(completed.run.id, first.run.id);
+  assert.equal(completed.coverage.discovery.pending.length, 0);
+  assert.equal(completed.coverage.discovery.attempts.length, 306);
+  assert.equal(completed.screens.length, 306);
+ } finally { h.dom.window.close(); }
 });
 
 test('screenshot mode uses the toolbar-authorized source tab and restores it without closing it',async()=>{
@@ -118,6 +187,23 @@ test('an incomplete native mount gets one normal document reload and an explicit
  const h=harness({reloadRecovery:true,links:[{label:'Forms',route:'#/system-settings/forms'}],navigationFailure:()=> 'The requested route retained the previous page content; it was not counted as captured.'});
  h.click('capture-interface-routes');await flush();h.click('export-interface-capture');await flush();const capture=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
  assert.equal(h.commands.filter(action=>action==='reload-document').length,1);assert.ok(capture.coverage.discovery.attempts.some(a=>a.route==='#/system-settings/forms'&&a.status==='captured'&&a.navigation==='reload'));h.dom.window.close();
+ assert.equal(h.commands.filter(action=>action==='start').length,2);
+ assert.equal(capture.requests.length,2);
+});
+test('a closed Chrome message channel is retried after navigation', async () => {
+ const route='#/dashboard/v2/tasks/retry';
+ let attempts=0;
+ const h=harness({links:[{label:'Retry',route}],navigationFailure:target=>{
+  if(target===route&&++attempts===1)return 'The message channel closed before a response was received';
+ }});
+ try {
+  h.click('capture-interface-routes');
+  for(let retry=0;retry<30&&!h.w.document.querySelector('#interface-capture-status').textContent.includes('pending.');retry++)await flush();
+  h.click('export-interface-capture');await flush();
+  const saved=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));
+  assert.equal(attempts,2);
+  assert.equal(saved.coverage.discovery.attempts.find(item=>item.route===route).status,'captured');
+ } finally { h.dom.window.close(); }
 });
 test('inventory skips release-note articles without dropping the product updates index',async()=>{
  const h=harness({links:[{label:'Release',route:'#/product-updates/CFG-10011'},{label:'Updates',route:'#/product-updates'}]});h.click('capture-interface-routes');await flush();h.click('export-interface-capture');await flush();const capture=readInterfaceArchive(new Uint8Array(await h.blobs[0].arrayBuffer()));

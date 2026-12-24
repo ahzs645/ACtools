@@ -62,6 +62,28 @@ try {
     createdAt: "2026-08-21T00:00:00.000Z",
     storageScope: "extension-local"
   };
+  const shift = {
+    kind: "ac-tools/shift-scenario", schemaVersion: 1, occurrenceId: "S0000000032", shiftName: "D SHIFT (730-16)",
+    office: "Scheduling", serviceLocation: {tenantOrigin: "https://fixture.uat.alayacare.ca", accountId: 1, branchId: 2,
+      label: "Test location", type: "CustomerStaffingPosition"}, rulesetId: ruleset.rulesetId,
+    startLocal: "2026-09-01T07:30", endLocal: "2026-09-01T16:00", durationHours: 8.5, payDurationHours: 8,
+    overtimeEligibility: "Ruleset", timezone: "America/Vancouver", pattern: "Day", expiresAfter: "2026-09-01",
+    shiftCode: "D", relationships: {clientCohorts: [], clientVisits: [], employeeCohorts: [], employeeAvailability: [],
+      employeeAssignments: [], allowsServiceLocationOverlap: true},
+    audit: {intakeAt: "2026-08-21T00:00", changedAt: "2026-08-21T00:00", intakeUser: "Test", changedUser: "Test"},
+    createdAt: ruleset.createdAt, storageScope: "extension-local", alayaCareNativeRecordCreated: false
+  };
+  const backup = {schemaVersion: 1, rulesets: [ruleset], shifts: [shift]};
+  const restored = shiftLab.mergeShiftLabBackup(shiftLab.EMPTY_SHIFT_LAB_REGISTRY, backup);
+  assert.deepEqual(restored.registry, backup);
+  assert.deepEqual(shiftLab.mergeShiftLabBackup(restored.registry, backup), {
+    registry: backup, addedShifts: 0, addedRulesets: 0, skipped: 2
+  });
+  const conflicting = {schemaVersion: 1, rulesets: [{...ruleset, ignoreFatigue: true}], shifts: []};
+  assert.deepEqual(shiftLab.mergeShiftLabBackup(conflicting, backup), {
+    registry: conflicting, addedShifts: 0, addedRulesets: 0, skipped: 2
+  });
+  assert.throws(() => shiftLab.mergeShiftLabBackup(restored.registry, {...backup, shifts: [{...shift, alayaCareNativeRecordCreated: true}]}), /invalid/);
   const readyEvaluation = shiftLab.evaluateShiftFixture({
     overtimeEligibility: "Ruleset",
     durationHours: 8.5,
@@ -111,7 +133,8 @@ try {
     "shift-fixture-evaluation",
     "shift-fixture-evaluation-list",
     "shift-export-last",
-    "shift-export-registry"
+    "shift-export-registry",
+    "shift-restore-registry"
   ]) {
     assert.ok(ids.includes(requiredId), `Missing Shift Lab control: ${requiredId}`);
   }

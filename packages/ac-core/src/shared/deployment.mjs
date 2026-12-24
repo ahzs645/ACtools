@@ -54,7 +54,8 @@ export function nativeScoreGraphProblems(fields) {
 export function expandedNativeScoreFormula(field, fields) {
   const byId = new Map(fields.map(item => [String(item.id), item]));
   const raw = field.settings?.expanded_formula;
-  if (raw == null) return raw;
+  // A score with no formula yet (an empty string) has nothing to expand.
+  if (raw == null || (typeof raw === 'string' && !raw.trim())) return raw;
   const formula = typeof raw === 'string' ? JSON.parse(raw) : structuredClone(raw);
   const scoreIds = new Set((field.settings?.linked_field_ids ?? []).filter(id => byId.get(String(id))?.field_type === 'score').map(String));
   if (!scoreIds.size) return raw;

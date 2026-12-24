@@ -1,6 +1,8 @@
 import type {VisualDetail,VisualResource} from './interface-visuals.mjs';
 export const INTERFACE_FORMAT: "webforms-alayacare-interface-capture";
 export const INTERFACE_COMMAND: string;
+export const MAX_INTERFACE_SCREENS: number;
+export const MAX_INTERFACE_DISCOVERY_ROUTES: number;
 export const EXTENSION_UI_SELECTOR: string;
 export function isExtensionUI(el: Element | null): boolean;
 export function hideExtensionUI(doc: Document): () => void;

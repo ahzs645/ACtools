@@ -34,6 +34,7 @@ import {
   sanitizeMedicalHistoryForImport,
   sanitizeMedicationsForImport,
   sanitizeProgressNotesForImport,
+  sanitizeProfileForImport,
   sanitizeRiskAssessmentForImport,
   type ClientChartDestinationCatalog,
   type ClientChartDestinationCostCentre,
@@ -562,7 +563,7 @@ export class AlayaCareClient {
       switch(input.action) {
         case 'templates':return await inspectFormTemplates(input.formId,request);
         case 'upload':return await uploadFormTemplate(input,io);
-        case 'review-print':return await reviewChildPrint(input.parentSubmissionId,request);
+        case 'review-print':return await reviewChildPrint(input.parentSubmissionId,request,{includeNested:input.includeNested===true});
         case 'start-print':return await startChildPrintBatch(input,io);
         case 'receipt':return await refreshDocumentReceipt(input.operationId,io);
         default:throw new Error('Unknown document operation.');
@@ -1176,7 +1177,7 @@ export class AlayaCareClient {
         health_card: healthCard,
         gender: request.gender,
         groups: destinationGroupIds,
-        ...(request.profileData ?? {}),
+        ...sanitizeProfileForImport(request.profileData),
         ...(email ? { email } : {}),
         ...(phoneMain ? { phone_main: phoneMain } : {}),
         ...(selectedCostCentre ? { cost_centre: Number(selectedCostCentre.code) } : {})
@@ -1632,31 +1633,42 @@ export class AlayaCareClient {
       this.fetchConnectorJson<ConnectorScenarioApiResponse>(`/api/v2/scenarios/${scenarioId}`),
       this.fetchConnectorJson<ConnectorScenarioListApiResponse>(
         `/api/v2/scenarios?teamId=${context.teamId}&pg%5Blimit%5D=10000`
-      ),
+      ).catch(() => null),
       this.fetchConnectorJson<Record<string, unknown>>(
         `/api/v2/scenarios/${scenarioId}/logs?showCheckRuns=true&showChangeLog=true`
-      ).catch(() => ({} as Record<string, unknown>)),
+      ).catch(() => null),
       this.fetchConnectorJson<Record<string, unknown>>(`/api/v2/dlqs?scenarioId=${scenarioId}`).catch(
-        () => ({} as Record<string, unknown>)
+        () => null
       )
     ]);
     const detailRecord = scenarioResponse.scenario;
-    if (!detailRecord) {
+    if (detailRecord?.id !== scenarioId) {
       throw new Error(`Connector did not return scenario ${scenarioId}.`);
     }
-    const listRecord = listResponse.scenarios?.find((candidate) => candidate.id === scenarioId);
+    const listRecord = listResponse?.scenarios?.find((candidate) => candidate.id === scenarioId);
     const scenarioRecord = { ...detailRecord, ...listRecord };
     const scenario = this.buildConnectorScenarioListItem(context, scenarioRecord);
-    const dlqs = readRecordArray(dlqResponse.dlqs);
-    const runs = readRecordArray(logResponse.scenarioLogs).map(toScenarioRun);
+    const dlqs = dlqResponse?.dlqs;
+    const scenarioLogs = logResponse?.scenarioLogs;
+    const runs = readRecordArray(scenarioLogs).map(toScenarioRun);
+    const warnings = [];
+    if (!listRecord) warnings.push("Team-list metrics were unavailable. Detail values are shown where available.");
+    if (!Array.isArray(scenarioLogs)) warnings.push("Execution history could not be read.");
+    const incompleteExecutionCount = scenario.allDlqCount ?? scenario.dlqCount;
+    if (incompleteExecutionCount === undefined) {
+      warnings.push(Array.isArray(dlqs)
+        ? `Connector returned ${dlqs.length} incomplete execution rows without a verified total.`
+        : "The incomplete execution total could not be read.");
+    }
     return {
       schemaVersion: 1,
       checkedAt: new Date().toISOString(),
       tenantOrigin: this.context.origin,
       teamId: context.teamId,
       scenario,
-      incompleteExecutionCount: scenario.allDlqCount ?? scenario.dlqCount ?? dlqs.length,
+      incompleteExecutionCount,
       runs,
+      warnings,
       historyUrl: `${this.context.origin}/${context.teamId}/scenarios/${scenarioId}/logs?showCheckRuns=true&showChangeLog=true`
     };
   }
@@ -1831,6 +1843,7 @@ export class AlayaCareClient {
 
     const warnings: string[] = [];
     const combinedItems = [...pagination.items];
+    const pageFingerprints = new Set([stableJson(pagination.items)]);
     let pagesLoaded = 1;
     let complete = pagination.totalVerified;
     if (!pagination.totalVerified) {
@@ -1864,7 +1877,21 @@ export class AlayaCareClient {
           warnings.push(`Page ${page} failed with status ${response.status}.`);
           break;
         }
-        const pageItems = readItems(pageData);
+        const nextPage = readClientChartPagination(pageData, pageSource);
+        if (!nextPage || (pagination.reportedCount !== undefined && nextPage.reportedCount !== undefined &&
+            nextPage.reportedCount !== pagination.reportedCount)) {
+          complete = false;
+          warnings.push(`Page ${page} returned a different record total or an invalid collection.`);
+          break;
+        }
+        const pageItems = nextPage.items;
+        const fingerprint = stableJson(pageItems);
+        if (pageFingerprints.has(fingerprint)) {
+          complete = false;
+          warnings.push(`Page ${page} repeated a previously received page. Its rows were skipped.`);
+          break;
+        }
+        pageFingerprints.add(fingerprint);
         combinedItems.push(...pageItems);
         pagesLoaded += 1;
         if (pageItems.length === 0 && page < pagination.totalPages) {
@@ -1887,7 +1914,7 @@ export class AlayaCareClient {
 
     if (
       pagination.reportedCount !== undefined &&
-      combinedItems.length < pagination.reportedCount
+      combinedItems.length !== pagination.reportedCount
     ) {
       complete = false;
       warnings.push(

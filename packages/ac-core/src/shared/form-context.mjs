@@ -15,7 +15,7 @@ function completeItems(value, label) {
 }
 const stable = value => Array.isArray(value) ? value.map(stable) : record(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
 export async function definitionHash(value) { const data = new TextEncoder().encode(JSON.stringify(stable(value))); return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), byte => byte.toString(16).padStart(2, '0')).join(''); }
-const unsigned = value => { const { sha256, ...rest } = value; return rest; };
+const unsigned = value => { const { sha256: _sha256, ...rest } = value; return rest; };
 function origin(value) { const url = new URL(value); if (url.protocol !== 'https:' || url.origin !== value || !url.hostname.endsWith('.alayacare.ca')) throw new Error('Choose an HTTPS AlayaCare tenant origin.'); return value; }
 function records(value, name, max = 2500) { if (!Array.isArray(value) || value.length > max || value.some(item => !record(item))) throw new Error(`Invalid ${name} definitions.`); return value; }
 function base(value, format) { if (!record(value) || value.format !== format || value.formatVersion !== 1 || typeof value.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)) throw new Error('Invalid Form Context package.'); origin(value.sourceOrigin); if (JSON.stringify(value).length > 20_000_000) throw new Error('Form Context package exceeds 20 MB.'); }
@@ -91,7 +91,7 @@ export async function executeFormContextDeployment(value,approvedDigest,io){
  let receipt=await readFormContextReceipt(approvedDigest,io);
  if(receipt&&(receipt.digest!==approvedDigest||receipt.sourceOrigin!==io.sourceOrigin))throw new Error('Receipt tenant/digest mismatch.');
  if(receipt?.status==='verified')return receipt;
- const {index}=await deploymentPreflight(packageValue,io,!!receipt);
+ await deploymentPreflight(packageValue,io,!!receipt);
  const save=async()=>{receipt.updatedAt=new Date().toISOString();await io.store.set(receiptKey(io.sourceOrigin,approvedDigest),receipt);};
  if(!receipt){receipt={digest:approvedDigest,sourceOrigin:io.sourceOrigin,status:'running',steps:packageValue.fields.map(field=>({tag:field.tag,state:'pending',contexts:[]})),updatedAt:new Date().toISOString()};await save();}
  if(receipt.steps.length!==packageValue.fields.length||receipt.steps.some((step,i)=>step.tag!==packageValue.fields[i].tag))throw new Error('Receipt does not match proposed field order.');
