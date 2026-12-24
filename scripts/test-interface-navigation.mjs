@@ -11,6 +11,16 @@ function harness(html){
  const command=(action,payload={})=>new Promise(resolve=>listener({type:INTERFACE_COMMAND,action,captureMode:'test-full',...payload},{id:'test'},resolve));
  return {w,dom,command};
 }
+test('structure-only Home capture removes the personalized greeting and entered values',async()=>{
+ const h=harness('<main><h1 aria-label="Welcome back, Training User">Welcome back, <span>Training User</span></h1><label>Search<input value="test value"></label></main>');
+ try {
+  const result=await h.command('capture',{captureMode:'structure'});
+  assert.equal(result.ok,true);
+  assert.deepEqual(Array.from(result.data.screen.headings),['Welcome back']);
+  assert(!JSON.stringify(result.data.screen).includes('Training User'));
+  assert(!JSON.stringify(result.data.screen).includes('test value'));
+ } finally { h.dom.window.close(); }
+});
 test('content navigation clicks the native anchor and captures the newly rendered full test values',async()=>{
  const h=harness('<main><h1>Home</h1><a href="/#/system-settings/forms">Forms</a></main>');let clicked=false;
  h.w.document.querySelector('a').onclick=event=>{event.preventDefault();clicked=true;h.w.location.hash='#/system-settings/forms';h.w.document.querySelector('main').innerHTML='<h1>Forms</h1><label>Form name<input value="TRAINING form"></label>';};
@@ -23,6 +33,23 @@ test('content navigation falls back to the hash router when no visible native an
 test('content navigation refuses to carry an open native Task drawer into another route',async()=>{
  const h=harness('<main><h1>Home</h1></main><div class="acds-dock-modal">Create Task<button>Cancel</button></div>');
  const result=await h.command('navigate',{route:'#/system-settings/forms'});assert.equal(result.ok,false);assert.match(result.error,/native dialog is still open/);assert.equal(h.w.location.hash,'#/home');h.dom.window.close();
+});
+test('discovery stops at an arriving native notice without accepting or cancelling it', async () => {
+ const h=harness('<main><h1>Home</h1><a href="/#/dashboard/data-exploration">Data Exploration</a></main>');
+ let acted=false;
+ h.w.document.querySelector('a').onclick=event=>{
+  event.preventDefault();
+  h.w.location.hash='#/dashboard/data-exploration';
+  h.w.document.querySelector('main').innerHTML='<h1>Data Exploration</h1><div class="popup"><button>Cancel</button><button>Accept and Continue</button></div>';
+  for(const button of h.w.document.querySelectorAll('button'))button.onclick=()=>{acted=true;};
+ };
+ try {
+  const result=await h.command('navigate',{route:'#/dashboard/data-exploration'});
+  assert.equal(result.ok,false);
+  assert.match(result.error,/opened on this route/);
+  assert.equal(acted,false);
+  assert.equal((await h.command('capture')).ok,true);
+ } finally { h.dom.window.close(); }
 });
 
 test('a changed hash over unchanged native content is a failed capture',async()=>{
@@ -56,4 +83,19 @@ test('native global loading indicator gates otherwise populated content',async()
  const h=harness('<main><h1>Employees</h1><table><tr><th>Name</th></tr></table></main><span class="loading-global">Loading...</span>');
  const {interfacePageReadiness}=await import('../packages/ac-core/src/shared/interface-navigation.mjs');
  assert.equal(interfacePageReadiness(h.w.document).ready,false);h.w.document.querySelector('.loading-global').remove();assert.equal(interfacePageReadiness(h.w.document).ready,true);h.dom.window.close();
+});
+test('settled native Home is captured with the persistent TopBar status tag', async () => {
+ const h=harness('<div id="single-spa-application:shell_layout_blocks/TopBar"><header class="topbar"><span class="p-tag loading-global">Loading...</span></header></div><div id="single-spa-application:accloud_home_service/App"><h1>Home</h1><button>Task</button></div>');
+ try {
+  const result=await h.command('capture',{captureMode:'structure'});
+  assert.equal(result.ok,true);
+  assert.equal(result.data.screen.route,'#/home');
+  assert.deepEqual(Array.from(result.data.screen.headings),['Home']);
+  const {interfacePageReadiness}=await import('../packages/ac-core/src/shared/interface-navigation.mjs');
+  const content=h.w.document.querySelector('[id$="home_service/App"]');
+  content.setAttribute('aria-busy','true');
+  assert.equal(interfacePageReadiness(h.w.document).ready,false);
+  content.remove();
+  assert.equal(interfacePageReadiness(h.w.document).ready,false);
+ } finally { h.dom.window.close(); }
 });

@@ -23,13 +23,46 @@ window.addEventListener('ac-interface-response', (event)=>{
   const bytes=JSON.stringify(entry).length;if(requestBytes+bytes>8_000_000){if(!failures.some(f=>f.error==='Response-shape recording budget reached.'))failures.push({state:'requests',error:'Response-shape recording budget reached.'});return;}requestBytes+=bytes;requests.push(entry);
 });
 function signal(enabled:boolean){recording=enabled;window.dispatchEvent(new CustomEvent('ac-interface-record',{detail:enabled}));}
-async function settledScreen(expected?:string,state?:string,previous?:ReturnType<typeof interfacePageReadiness>):Promise<CapturedScreen>{
+async function settledScreen(expected?:string,state?:string,previous?:ReturnType<typeof interfacePageReadiness>,blockNativeDialogs=false):Promise<CapturedScreen>{
   // Vue routes render after hash navigation. Bound settlement, and expose timeout
   // as capture failure instead of labelling a stale page with the new route.
   window.dispatchEvent(new Event('ac-interface-busy-request'));
-  let changed=Date.now();const start=Date.now();const waitMs=(expected??location.hash).includes('/form-context')?30000:10000;
-  const observer=new MutationObserver(()=>{changed=Date.now();});observer.observe(document.body,{subtree:true,childList:true,attributes:true});
-  try{while(Date.now()-start<waitMs){await new Promise(resolve=>setTimeout(resolve,200));if(Date.now()-changed>=350&&pendingRequests===0&&![...document.querySelectorAll('[aria-busy=true],.loading-overlay,.el-loading-mask')].some(el=>el.getClientRects().length)){if(expected&&!captureRouteMatches(expected,location.hash)){if(Date.now()-start<1800)continue;throw new Error(`Navigation settled on a different route: ${safeRoute(location.hash)}`);}const readiness=interfacePageReadiness(document);if(!readiness.ready||(previous&&readiness.root===previous.root&&readiness.signature===previous.signature))continue;const screen=captureScreen(document,location.href,state,{mode:captureMode});for(const asset of screen.assets)if(isInterfaceSourceAsset(asset.url,location.origin))observedAssets.add(asset.url);for(const resource of screen.visualResources??[])observedVisuals.set(resource.url,resource);return screen;}}const readiness=interfacePageReadiness(document);if(previous&&readiness.root===previous.root&&readiness.signature===previous.signature)throw new Error('The requested route retained the previous page content; it was not counted as captured.');throw new Error(readiness.ready?`The route did not settle within ${waitMs/1000} seconds. Capture it manually after loading.`:readiness.reason);}finally{observer.disconnect();}
+  const start = Date.now();
+  let changed = start;
+  const waitMs = (expected ?? location.hash).includes('/form-context') ? 30000 : 10000;
+  const observer = new MutationObserver(() => { changed = Date.now(); });
+  observer.observe(document.body, {subtree: true, childList: true, attributes: true});
+  const retainedPreviousPage = (readiness: ReturnType<typeof interfacePageReadiness>) =>
+    previous && readiness.root === previous.root && readiness.signature === previous.signature;
+  try {
+    while (Date.now() - start < waitMs) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      if (blockNativeDialogs && openDialogs(document).length) {
+        throw new Error('A native dialog opened on this route. Close or cancel it in AlayaCare before resuming.');
+      }
+      if (Date.now() - changed < 350 || pendingRequests > 0) continue;
+      const readiness = interfacePageReadiness(document);
+      if (!readiness.ready) continue;
+      if (expected && !captureRouteMatches(expected, location.hash)) {
+        if (Date.now() - start < 1800) continue;
+        throw new Error(`Navigation settled on a different route: ${safeRoute(location.hash)}`);
+      }
+      if (retainedPreviousPage(readiness)) continue;
+      const screen = captureScreen(document, location.href, state, {mode: captureMode});
+      for (const asset of screen.assets) {
+        if (isInterfaceSourceAsset(asset.url, location.origin)) observedAssets.add(asset.url);
+      }
+      for (const resource of screen.visualResources ?? []) observedVisuals.set(resource.url, resource);
+      return screen;
+    }
+    const readiness = interfacePageReadiness(document);
+    if (retainedPreviousPage(readiness)) throw new Error('The requested route retained the previous page content; it was not counted as captured.');
+    if (!readiness.ready) throw new Error(readiness.reason);
+    if (pendingRequests > 0) throw new Error(`AlayaCare requests were still active after ${waitMs / 1000} seconds. Retry when the page finishes loading.`);
+    throw new Error(`The route did not settle within ${waitMs / 1000} seconds. Capture it manually after loading.`);
+  } finally {
+    observer.disconnect();
+  }
 }
 chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   if(sender.id!==chrome.runtime.id||message?.type!==INTERFACE_COMMAND)return false;
@@ -43,7 +76,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
       const link=interfaceNavigationLink(document,location.href,route);
       const navigation=link?'dom':'hash';
       if(link)link.click();else location.hash=route;
-      return {screen:await settledScreen(route,'page',previous),navigation};
+      return {screen:await settledScreen(route,'page',previous,true),navigation};
     }
     if(message.action==='hide-extension-ui'){restoreScreenshot?.();restoreScreenshot=hideExtensionUI(document);clearTimeout(screenshotTimer);screenshotTimer=setTimeout(()=>{restoreScreenshot?.();restoreScreenshot=undefined;},5000);await new Promise<void>(resolve=>{const timeout=setTimeout(resolve,200);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timeout);resolve();}));});return {};}
     if(message.action==='restore-extension-ui'){clearTimeout(screenshotTimer);restoreScreenshot?.();restoreScreenshot=undefined;return {};}
@@ -68,7 +101,7 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
       for(const url of [...observedAssets].sort((a,b)=>Number(/\.js(?:[?#]|$)/i.test(a))-Number(/\.js(?:[?#]|$)/i.test(b))).filter(url=>!message.stylesOnly||!/\.js(?:[?#]|$)/i.test(url)).slice(0,150))try{if(sourceAssetCache.has(url)){const cached=sourceAssetCache.get(url)!;if(bytes+cached.text.length>40_000_000)throw new Error('Asset size budget exceeded.');bytes+=cached.text.length;assets.push(cached);continue;}if(Date.now()>deadline)throw new Error('Source asset collection deadline reached; export again to retry.');const response=await fetch(url,{method:'GET',signal:AbortSignal.timeout(Math.max(1,Math.min(8000,deadline-Date.now()))),credentials:new URL(url).origin===location.origin?'same-origin':'omit',redirect:'error'});if(!response.ok)throw new Error(`HTTP ${response.status}`);const text=await response.text();for(const font of fontResourcesFromCss(text,url,location.origin))observedVisuals.set(font.url,font);if(text.length>8_000_000||bytes+text.length>40_000_000)throw new Error('Asset size budget exceeded.');bytes+=text.length;const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));const asset={url,text,sha256:[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,'0')).join('')};sourceAssetCache.set(url,asset);assets.push(asset);}catch(error){failures.push({url,reason:String(error)});}
       return {assets,failures};
     }
-    if(message.action==='capture')return {screen:await settledScreen(message.expected,message.state)};
+    if(message.action==='capture')return {screen:await settledScreen(message.expected,message.state,undefined,message.blockNativeDialogs===true)};
     throw new Error('Unknown interface command.');
   })().then(data=>respond({ok:true,data}),error=>respond({ok:false,error:String(error.message??error)}));return true;
 });

@@ -176,6 +176,11 @@
       <button id="shift-export-last" type="button" class="button button--secondary" disabled>Download last shift JSON</button>
       <button id="shift-export-registry" type="button" class="button button--secondary" disabled>Download full registry</button>
     </div>
+    <label class="field" for="shift-restore-registry">
+      <span class="field__label">Restore a Shift Lab registry</span>
+      <input id="shift-restore-registry" class="input" type="file" accept=".json,application/json" />
+    </label>
+    <p class="flow-hint">Adds new local fixtures from the selected backup and skips existing IDs and conflicting rulesets.</p>
     <pre id="shift-lab-summary" class="shift-lab-summary" data-tone="info">Select a UAT service location, then save the ruleset and shift test records locally.</pre>
     <div id="shift-scenario-list" class="shift-record-list">No local shift scenarios yet.</div>
   </section>

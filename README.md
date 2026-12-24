@@ -66,8 +66,9 @@ The CSV and Excel exports follow the maintained reference columns from `SubSubSe
 In **Field Catalog → Forms for Webforms**, load the form list and export one
 form, or choose **Export all forms (with subforms)**. This currently supports
 Northern Health UAT, using your signed-in session and definition GET routes.
-Archived forms are included by default; older versions are optional (up to 200
-per schema). Linked child forms are followed recursively. Captures record
+Archived forms are included by default. Optional version history reads up to
+50 pages of 200 versions per schema, and reports an incomplete or changing
+index. Linked child forms are followed recursively. Captures record
 hashes, dependencies, exclusions and failures; partial coverage is explicit.
 
 Open the resulting JSON in Webforms via **Import file** or **Form Config → Form
@@ -107,12 +108,13 @@ existing native form. Open NH UAT Form Settings, enter its numeric form ID, load
 its templates, choose the Word file and upload. Its native schema UUID is resolved
 automatically. Keep the original field tags; uploads leave defaults unchanged.
 
-For a submitted parent, enter the parent submission ID, review its direct child
-entries, select a template per entry and generate the batch. Refresh existing PDF
-jobs to get completed links. The standard parent PDF includes all child entries;
-a custom child template produces a separate PDF per entry. At most 200 direct
-entries are reviewed. Nested entries need a separate review. These controls do
-not merge PDFs, export answer records, or change approval, signing or publication.
+For a submitted parent, enter its submission ID and review the child entries.
+Enable **Include nested child entries** to follow verified parent links. A
+review can contain up to 1,000 entries. Choose a batch of up to 200, select the
+entries and templates, and generate the PDFs. Refresh the receipt to get completed
+links. **Combine downloaded PDFs** joins printed files in the displayed order on
+your device. Interactive forms and digitally signed originals need to be kept
+separately. This workflow does not change approval, signing, or publication.
 
 Document receipts retain operation, template and job IDs. They are saved before
 uploads/job starts; uncertain operations are not replayed. After an interruption,
@@ -160,9 +162,12 @@ Multiple destination selections assign a single new client chart to multiple cli
 do not create one chart per facility. AC Tools reloads and validates the destination catalog at
 write time so stale or forged group and cost-centre identifiers are rejected before creation.
 
-This first import version does not clone contacts, notes, services, care plans, forms, tasks,
-medications, documents, or attachments. Those sections need tenant-specific reference mapping or
-can trigger operational workflows, so the import preview reports them as omitted instead.
+When present and supported, the import also attempts client and progress notes,
+medications, services, authorizations, required care skills, care plans, and
+client-form drafts. Some records need valid tenant references, and form metadata
+alone cannot recreate answers. The receipt reports copied, omitted, unavailable,
+and failed steps. The create form starts with blank contact fields. The source
+address, preferred name, email, and phone are excluded from the new profile.
 
 For batch exports, open the **Batch PDF parser** workspace: select one or more PDFs, choose
 **Parse PDFs**, and download the locally parsed JSON. The files are processed inside the
@@ -182,6 +187,9 @@ availability, and assignments as empty arrays. Its records remain in this Chrome
 The interface separately evaluates the local fixture and reports native-visit readiness, marking
 unavailable capacity/fatigue checks as not evaluated and missing client/service mappings as
 blockers. Saved records can be inspected, duplicated, copied, deleted, or exported.
+Use **Restore a Shift Lab registry** to add records from a full registry export.
+Existing IDs are skipped, including any incoming shift whose ruleset would point
+to a conflicting local definition.
 
 AlayaCare's currently exposed scheduler creates client/service visits through
 `/api/v1/scheduler/`; it does not expose the Shift/Ruleset fields represented by this scenario.
@@ -223,7 +231,7 @@ and extracted tables for auditability.
 3. In **Scenario Library**, AC Tools queries the team from the current URL. On a scenario editor page, **Load Active Scenario** opens that scenario immediately; otherwise select one from the searchable list.
 4. The selected draft or published blueprint opens in **JSON Editor**, where you can format, validate, copy, import, or export its JSON. **Export Published + Draft Bundle** backs up one scenario; **Download All Scenarios** creates a ZIP with published, draft, and combined JSON for every accessible scenario plus a manifest of any failures.
 5. Open **Asset Inventory** to export sanitized metadata for Templates, Connections, Webhooks, Functions, Keys, Data Stores, and Data Structures. Key values and Data Store records are never queried or exported.
-6. Open **Operations & Health** for scenario state, schedule type, next execution, incomplete-execution count, operations, transfer, and retained history, with a direct link to Connector History.
+6. Open **Operations & Health** for scenario state, schedule type, next execution, incomplete-execution count, operations, transfer, and retained history, with a direct link to Connector History. **Download health report** includes the returned execution metadata and any coverage warnings.
 7. Open **Diagnostics & Audit** to compare draft and published structure, find write/delete/API modules, missing or masking error handlers, operation-growth patterns, and possible static-secret field paths. The audit reports paths only, never values, and includes a common-error triage reference.
 8. To write an edit, load **Draft**, fix every validation error, acknowledge the warning, and select **Save Draft JSON**. AC Tools checks that the server copy has not changed since it was loaded before saving.
 
@@ -335,12 +343,12 @@ transport was exercised in Chrome; the installed panel flow is not yet tested.
 
 ### Offline AlayaCare interface evidence (0.7.4)
 
-Form Context / Catalog includes **Interface archive**. In the signed-in tenant,
-choose **Capture discovered routes**, then **Export Webforms update bundle
-(.zip)**. Discovery follows visible/hidden navigation anchors and, by default,
-previously observed platform routes from the shared evidence catalog. It tries
-up to 300 routes in a temporary inactive tab and reports captured, redirected,
-failed and pending routes. Stop retains collected evidence.
+Open **Interface Snapshots** in the toolbar on a signed-in tenant tab. Choose
+**Start discovery**, then **Export for Webforms (.zip)**. Discovery uses the
+authenticated source tab, follows navigation links and known routes, and reports
+captured, redirected, failed, and pending routes. Each pass attempts up to 300
+routes and **Resume** continues the same archive. An archive holds up to 500
+rendered states. Stop retains collected evidence.
 
 The ZIP contains the interface contract, coverage report, source asset manifest,
 observed tenant/CDN JS/CSS as text evidence with SHA-256 hashes, and optional
@@ -349,14 +357,18 @@ coverage → Interface archive. Load a previous archive to compare changes and
 export a site-update review to guide simulator implementation. Missing states
 are reported rather than counted as a pass. JSON/gzip export remains available.
 
-Reviewed dialog exploration and current-chart navigation are enabled by default. Capture dialogs on this page also opens the exact reviewed dialog recipes without submitting them, retaining picker, focus and Escape states. When Escape closes the parent, it reopens the reviewed dialog for the next picker. Already-open dialogs are left unchanged. Import Form uses a native OS chooser and is reported as skipped; the local simulator handles fixture imports.
+The default captures page structure. Enable **Pages and dialogs** to explore
+reviewed dialogs and **Include the open client chart** to follow the open
+chart's navigation. The dialog collector preserves picker, focus and Escape
+states without submitting. Import Form uses a native OS chooser and is reported
+as skipped.
 
 Start/stop recording while opening other menus and dialogs to include those states. Captures omit entered values, directory choices and table record
 text; verified static Task Status/Priority options are retained. Optional
-screenshots may include visible information and are off by default. The walker
+screenshots and displayed test data are opt-in. The walker
 does not submit forms. Unrendered/permission-gated routes, record charts and lazy
 dialogs cannot all be discovered automatically. Importing evidence does not
-infer vendor server behavior. Webforms runs recorded transitions and synthetic answers locally, and connects known routes to its existing chart engine. Unobserved actions remain unavailable. ACtools controls and day-view overlays are excluded from structure and hidden temporarily for optional screenshots. Archives are checkpointed locally for the same tenant (6 MB compressed limit); quota failures are shown and downloads remain the durable historical record.
+infer vendor server behavior. Webforms runs recorded transitions and synthetic answers locally, and connects known routes to its existing chart engine. Unobserved actions remain unavailable. ACtools controls and day-view overlays are excluded from structure and hidden temporarily for optional screenshots. Archives are checkpointed in IndexedDB. Quota failures are shown and downloads remain the durable historical record.
 
 Observed source downloads allow only tenant-origin JS/CSS and the native
 AlayaCare frontend CDN. Other origins, unopened lazy modules and failed CORS

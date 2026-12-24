@@ -54,7 +54,9 @@ interface ConnectorElements {
   referenceButtons: HTMLButtonElement[];
   healthScenario: HTMLSelectElement;
   loadHealth: HTMLButtonElement;
+  exportHealth: HTMLButtonElement;
   healthSummary: HTMLElement;
+  healthWarnings: HTMLElement;
   healthRuns: HTMLElement;
   openHistory: HTMLAnchorElement;
   auditScenario: HTMLSelectElement;
@@ -74,6 +76,7 @@ export class ConnectorUtilitiesController {
   private scenarioList: ConnectorScenarioListItem[] = [];
   private activeScenarioId: number | undefined;
   private references: ConnectorReferenceCatalog | null = null;
+  private health: ConnectorScenarioHealth | null = null;
   private currentView: ConnectorView = "menu";
   private originalText = "";
   private busy = false;
@@ -104,6 +107,8 @@ export class ConnectorUtilitiesController {
     elements.refreshReferences.addEventListener("click", () => void this.refreshReferences());
     elements.exportReferences.addEventListener("click", () => this.exportReferences());
     elements.loadHealth.addEventListener("click", () => void this.loadHealth());
+    elements.exportHealth.addEventListener("click", () => this.exportHealth());
+    elements.healthScenario.addEventListener("change", () => this.resetHealth());
     elements.runAudit.addEventListener("click", () => void this.runAudit());
     elements.referenceButtons.forEach((button) => {
       button.addEventListener("click", () => {
@@ -355,6 +360,7 @@ export class ConnectorUtilitiesController {
       return;
     }
     await this.withBusy(async () => {
+      this.resetHealth();
       elements.healthSummary.textContent = "Loading schedule and execution metadata…";
       const response = await sendRuntimeMessage<ConnectorScenarioHealth>({
         type: "ac/popup/get-connector-scenario-health",
@@ -363,6 +369,7 @@ export class ConnectorUtilitiesController {
       if (!response.ok || !response.data) {
         throw new Error(response.error ?? "Unable to load Connector scenario health.");
       }
+      this.health = response.data;
       this.renderHealth(response.data);
     });
   }
@@ -375,7 +382,7 @@ export class ConnectorUtilitiesController {
       ["State", scenario.isPaused ? "Paused" : scenario.isWaiting ? "Waiting" : scenario.isActive === true ? "Active" : scenario.isActive === false ? "Inactive" : "Available"],
       ["Schedule", schedule],
       ["Next run", scenario.nextExec ? formatTimestamp(scenario.nextExec) : "Not scheduled"],
-      ["Incomplete", String(health.incompleteExecutionCount)],
+      ["Incomplete", health.incompleteExecutionCount === undefined ? "Unavailable" : String(health.incompleteExecutionCount)],
       ["Operations", formatMetric(scenario.operations)],
       ["Data transfer", formatBytes(scenario.transfer)]
     ];
@@ -389,6 +396,7 @@ export class ConnectorUtilitiesController {
       card.append(caption, strong);
       return card;
     }));
+    elements.healthWarnings.replaceChildren(...health.warnings.map(warning => makeMessage(warning)));
     if (health.runs.length === 0) {
       elements.healthRuns.replaceChildren(makeMessage("No execution rows were returned. Open Connector History for the complete retained history."));
     } else {
@@ -405,6 +413,35 @@ export class ConnectorUtilitiesController {
     }
     elements.openHistory.href = health.historyUrl;
     elements.openHistory.hidden = false;
+  }
+
+  private resetHealth(): void {
+    const elements = this.requireElements();
+    this.health = null;
+    elements.exportHealth.disabled = true;
+    elements.healthSummary.textContent = "Load health for the selected scenario.";
+    elements.healthWarnings.replaceChildren();
+    elements.healthRuns.replaceChildren();
+    elements.openHistory.hidden = true;
+  }
+
+  private exportHealth(): void {
+    const elements = this.requireElements();
+    const health = this.health;
+    if (!health || health.scenario.id !== Number(elements.healthScenario.value)) return;
+    const {scenario} = health;
+    const {id: scenarioId, name, isActive, isPaused, isWaiting, nextExec, operations, transfer} = scenario;
+    downloadJson({
+      schemaVersion: 1,
+      checkedAt: health.checkedAt,
+      tenantOrigin: health.tenantOrigin,
+      teamId: health.teamId,
+      scenario: {scenarioId, name, isActive, isPaused, isWaiting, nextExec, operations, transfer, schedule: describeSchedule(scenario.scheduling)},
+      incompleteExecutionCount: health.incompleteExecutionCount ?? null,
+      runs: health.runs,
+      warnings: health.warnings,
+      historyUrl: health.historyUrl
+    }, `connector-${scenarioId}-health-${health.checkedAt.slice(0,10)}.json`);
   }
 
   private async runAudit(): Promise<void> {
@@ -753,6 +790,7 @@ export class ConnectorUtilitiesController {
     elements.loadActive.disabled = disabled || !this.activeScenarioId;
     elements.saveConfirmation.disabled = disabled;
     elements.exportReferences.disabled = disabled || !this.references;
+    elements.exportHealth.disabled = disabled || this.health?.scenario.id !== Number(elements.healthScenario.value);
   }
 
   private requireElements(): ConnectorElements {
@@ -826,7 +864,9 @@ function getConnectorElements(): ConnectorElements {
     referenceButtons,
     healthScenario: get<HTMLSelectElement>("#connector-health-scenario"),
     loadHealth: get<HTMLButtonElement>("#connector-load-health"),
+    exportHealth: get<HTMLButtonElement>("#connector-export-health"),
     healthSummary: get<HTMLElement>("#connector-health-summary"),
+    healthWarnings: get<HTMLElement>("#connector-health-warnings"),
     healthRuns: get<HTMLElement>("#connector-health-runs"),
     openHistory: get<HTMLAnchorElement>("#connector-open-history"),
     auditScenario: get<HTMLSelectElement>("#connector-audit-scenario"),

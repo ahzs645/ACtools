@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { captureDefinitions, definitionHash, formId, indexPath, loadFormIndex, readDefinitionInPage, UAT_ORIGIN } from "./capture.mjs";
+import { captureDefinitions, definitionHash, formId, indexPath, loadFormIndex, readDefinitionInPage, UAT_ORIGIN, versionsPath } from "./capture.mjs";
 
 const definition = (id, extra = {}) => ({ id, name: `Synthetic form ${id}`, fields: [], subforms: [], ...extra });
 
@@ -72,16 +72,47 @@ test("page bridge only reads the exact UAT definition routes", async t => {
   });
   await readDefinitionInPage("/api/v1/tasks/forms20/forms/1");
   await readDefinitionInPage(indexPath());
+  const history = versionsPath("12345678-1234-1234-1234-123456789012", 2);
+  await readDefinitionInPage(history);
+  await assert.rejects(readDefinitionInPage(history + "&page=3"), /Unsupported/);
+  await assert.rejects(readDefinitionInPage(history.replace("page=2", "page=51")), /Unsupported/);
   for (const path of ["https://example.com/", "/api/v1/patients/1", "/api/v1/tasks/forms20/forms/1/submissions", "/api/v1/tasks/forms20/forms/1?anything=true", `${indexPath()}&status[]=deleted`, `${indexPath()}&page=2`]) {
     await assert.rejects(readDefinitionInPage(path), /Unsupported/);
   }
   globalThis.location.origin = "https://northernhealth.alayacare.ca";
   await assert.rejects(readDefinitionInPage("/api/v1/tasks/forms20/forms/1"), /Open Northern Health UAT/);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 3);
   assert.equal(requests[0].options.method, "GET");
   assert.equal(requests[0].options.credentials, "same-origin");
   assert.equal(requests[0].options.redirect, "error");
   assert.equal("headers" in requests[0].options, false);
+});
+
+test("reads all version pages and rejects inconsistent pagination or duplicate versions", async () => {
+  const schema = "12345678-1234-1234-1234-123456789012";
+  const capture = async (secondId, secondCount = 3) => {
+    const pages = [];
+    const result = await captureDefinitions([3], async path => {
+      if (path === versionsPath(schema)) {
+        pages.push(1);
+        return { count: 3, total_pages: 2, items: [3, 2].map(id => ({ id, schema_id: schema })) };
+      }
+      if (path === versionsPath(schema, 2)) {
+        pages.push(2);
+        return { count: secondCount, total_pages: 2, items: [{ id: secondId, schema_id: schema }] };
+      }
+      return definition(Number(path.split("/").at(-1)), { schema_id: schema });
+    }, undefined, { includeVersions: true });
+    assert.deepEqual(pages, [1, 2]);
+    return result;
+  };
+  const complete = await capture(1);
+  assert.equal(complete.coverage.selectedDefinitionsComplete, true);
+  assert.deepEqual(complete.forms.map(entry => entry.id), [3, 2, 1]);
+  for (const incomplete of [await capture(2), await capture(1, 4)]) {
+    assert.equal(incomplete.coverage.selectedDefinitionsComplete, false);
+    assert.deepEqual(incomplete.forms.map(entry => entry.id), [3]);
+  }
 });
 
 test("form IDs reject arbitrary paths", () => {

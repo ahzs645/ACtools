@@ -1,5 +1,5 @@
 <section class="utility-card interface-capture" aria-label="Interface snapshots">
-  <p class="flow-hint">Open AC Tools from the toolbar on the tab to capture. <button type="button" class="tip" aria-label="Why the toolbar" data-tip="Chrome only grants screenshot access to the tab AC Tools was opened from. Discovery only navigates; nothing is submitted."></button></p>
+  <p class="flow-hint">For screenshots, open AC Tools from Chrome’s toolbar while the AlayaCare tab is active. <button type="button" class="tip" aria-label="Why the toolbar" data-tip="Chrome grants screenshot access to the active tab when you open the extension. You can capture page structure without screenshots."></button></p>
 
   <p id="interface-capture-status" class="flow-status flow-status--boxed" role="status" aria-live="polite">No interface states captured yet.</p>
 
@@ -27,9 +27,9 @@
         </select>
       </label>
       <div class="check-list">
-        <label class="check-row"><input id="interface-route-screenshots" type="checkbox" checked /> Screenshot every page</label>
-        <label class="check-row"><input id="interface-full-test-data" type="checkbox" checked /> Keep displayed test data <small>(off = structure only)</small></label>
-        <label class="check-row"><input id="interface-current-chart" type="checkbox" checked /> Include the open client chart</label>
+        <label class="check-row"><input id="interface-route-screenshots" type="checkbox" /> Screenshot every page</label>
+        <label class="check-row"><input id="interface-full-test-data" type="checkbox" /> Keep displayed test data <small>(off = structure only)</small></label>
+        <label class="check-row"><input id="interface-current-chart" type="checkbox" /> Include the open client chart</label>
         <label class="check-row"><input id="interface-auto-dialogs" type="checkbox" checked /> Open reviewed dialogs <small>(slower depth only)</small></label>
         <label class="check-row"><input id="interface-baseline-routes" type="checkbox" checked /> Revisit pages from the last run</label>
         <label class="check-row"><input id="interface-known-routes" type="checkbox" checked /> Try pages seen on other runs</label>
@@ -62,9 +62,9 @@
     <details class="fold">
       <summary>How it works</summary>
       <ul class="utility-card__list">
-        <li>Follows native links from this tab, open client first, for up to 300 pages. Individual employee and facility records are skipped.</li>
-        <li>Never submits a dialog or accepts terms, and returns the tab to where it started.</li>
-        <li>Stops after three empty pages, an open notice or a failed screenshot. Resume continues and retries failures.</li>
+        <li>Discovers up to 300 routes per pass. Use Resume to continue the same archive, which holds up to 500 captured states. Individual employee and facility records are skipped.</li>
+        <li>Skips both Data Exploration entry points in Northern Health UAT because they open a terms notice. Close or cancel other notices in AlayaCare before resuming.</li>
+        <li>Stops after three empty pages, an open notice or a failed screenshot. Resume keeps saved states and retries failures. Discovery returns to the starting page when it can.</li>
         <li>Screenshots only work on the tab AC Tools was opened from. Screenshots and test data include any record text on screen.</li>
         <li>Progress is saved in the browser as it goes, but the export is the real copy.</li>
         <li>Use the same window size and zoom for runs you want to compare.</li>

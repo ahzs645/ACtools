@@ -112,7 +112,7 @@
       <legend class="section-label">Include</legend>
       <div class="check-list">
         <label class="check-row"><input id="include-archived-form-definitions" type="checkbox" checked /> Archived forms</label>
-        <label class="check-row"><input id="include-form-version-history" type="checkbox" /> Older versions <button type="button" class="tip" aria-label="About older versions" data-tip="Up to 200 previous versions per form. Makes the file much larger."></button></label>
+        <label class="check-row"><input id="include-form-version-history" type="checkbox" /> Older versions <button type="button" class="tip" aria-label="About older versions" data-tip="Reads version history page by page. This may make the export much larger."></button></label>
         <label class="check-row"><input id="include-form-tenant-options" type="checkbox" checked /> Tenant options <button type="button" class="tip" aria-label="About tenant options" data-tip="Field options, note types, roles and categories. Definitions only."></button></label>
       </div>
     </fieldset>
@@ -300,7 +300,7 @@
     </div>
 
     <div class="flow-section">
-      <h4 class="flow-section__title">Print child entries as separate PDFs <button type="button" class="tip" aria-label="About child PDFs" data-tip="One native PDF per direct child entry. The standard parent PDF already contains every entry."></button></h4>
+      <h4 class="flow-section__title">Print child entries as separate PDFs <button type="button" class="tip" aria-label="About child PDFs" data-tip="Creates one native PDF per selected entry. Review nested entries explicitly when you need them."></button></h4>
       <div class="field-group field-group--inline">
         <label class="field" for="document-parent-submission">
           <span class="field__label">Parent submission ID</span>
@@ -308,6 +308,11 @@
         </label>
         <button id="review-child-print" type="button" class="button button--secondary">Review entries</button>
       </div>
+      <label class="check-row"><input id="document-include-nested" type="checkbox" /> Include nested child entries</label>
+      <label class="field" id="document-batch-field" for="document-batch-range" hidden>
+        <span class="field__label">Select a batch</span>
+        <select id="document-batch-range" class="input"></select>
+      </label>
       <div id="child-print-plan" class="flow-plan"></div>
       <button id="start-child-print" type="button" class="button button--primary" disabled>Generate PDFs</button>
     </div>
@@ -326,6 +331,20 @@
           <button id="download-document-receipt" type="button" class="button button--subtle" disabled>Download receipt</button>
         </div>
       </details>
+    </div>
+    <div class="flow-section">
+      <h4 class="flow-section__title">Combine downloaded PDFs</h4>
+      <p class="flow-hint">Add printed PDFs in the order they should appear. Files are combined on this device.</p>
+      <label class="field" for="document-local-pdfs">
+        <span class="field__label">Add PDFs</span>
+        <input id="document-local-pdfs" class="input" type="file" accept=".pdf,application/pdf" multiple />
+      </label>
+      <ol id="document-pdf-order"></ol>
+      <div class="utility-actions utility-actions--two">
+        <button id="document-merge-pdfs" class="button button--primary" type="button" disabled>Download combined PDF</button>
+        <button id="document-clear-pdfs" class="button button--subtle" type="button" disabled>Clear files</button>
+      </div>
+      <p id="document-merge-status" class="flow-status" role="status" aria-live="polite"></p>
     </div>
   </section>
 </div>

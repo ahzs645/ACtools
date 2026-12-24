@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 import {JSDOM} from 'jsdom';
+import {PDFDocument, StandardFonts} from '@cantoo/pdf-lib';
 const temporary=await mkdtemp(join(tmpdir(),'ac-tools-document-ui-'));
 try{
  const output=join(temporary,'ui.mjs');
@@ -23,10 +24,35 @@ try{
   if(p.action==='receipt')return{ok:true,data:{operationId:p.operationId,kind:'print',status:'verified',errors:[],jobs:[142,143].map(submissionId=>({submissionId,formId:100,templateId:65,status:'ready',url:`https://northernhealth.uat.alayacare.ca/api/v1/files/tasks/form_submissions/${crypto.randomUUID()}.pdf`}))}};
   return {ok:true};
  };
- new FormDocumentsController({send,download:()=>{}});
+ const downloads=[];
+ new FormDocumentsController({send,download:(bytes,type,name)=>downloads.push({bytes,type,name})});
  assert(el('upload-document-template').disabled);el('document-form-id').value='100';el('load-document-templates').click();await tick();assert.match(el('document-template-target').textContent,/Entries/);
  const file={name:'Entry.docx',size:6,arrayBuffer:async()=>Uint8Array.from([80,75,3,4,1,2]).buffer};Object.defineProperty(el('document-template-file'),'files',{value:[file],configurable:true});el('document-template-file').dispatchEvent(new dom.window.Event('change'));assert(!el('upload-document-template').disabled);el('upload-document-template').click();await tick();assert.match(el('document-status').textContent,/upload verified/);assert(el('upload-document-template').disabled);
  el('document-parent-submission').value='141';el('review-child-print').click();await tick();assert.equal(el('child-print-plan').querySelectorAll('select').length,2);for(const select of el('child-print-plan').querySelectorAll('select'))select.value='65';el('start-child-print').click();await tick();assert.match(el('document-status').textContent,/print verified/);assert.equal(el('document-print-results').querySelectorAll('a').length,2);assert(el('start-child-print').disabled);assert(calls.find(item=>item.payload.action==='start-print').payload.choices.every(item=>item.templateId===65));
+ const fixtureFiles=await Promise.all([['First.pdf',[600,500]],['Second.pdf',[500,600]]].map(async ([name,size])=>{
+  const doc=await PDFDocument.create();
+  const font=await doc.embedFont(StandardFonts.Helvetica);
+  doc.addPage(size).drawText(name,{x:50,y:400,font,size:26});
+  const bytes=await doc.save();
+  return {name,size:bytes.length,arrayBuffer:async()=>bytes.buffer};
+ }));
+ const pdfInput=el('document-local-pdfs');
+ Object.defineProperty(pdfInput,'files',{value:fixtureFiles,configurable:true});
+ pdfInput.dispatchEvent(new dom.window.Event('change'));
+ const callsBeforeMerge=calls.length;
+ assert.equal(el('document-pdf-order').textContent,'First.pdfSecond.pdf');
+ el('document-merge-pdfs').click();
+ for(let wait=0;wait<12&&!downloads.length;wait++)await tick();
+ assert.equal(calls.length,callsBeforeMerge);
+ assert.equal(downloads[0].type,'application/pdf');
+ const merged=await PDFDocument.load(downloads[0].bytes);
+ assert.deepEqual(merged.getPages().map(page=>page.getSize()),[{width:600,height:500},{width:500,height:600}]);
+ if(process.env.AC_TOOLS_TEST_MERGED_PDF_DIRECTORY){
+  const {writeFile}=await import('node:fs/promises');
+  const output=process.env.AC_TOOLS_TEST_MERGED_PDF_DIRECTORY;
+  for(const file of fixtureFiles)await writeFile(join(output,file.name),Buffer.from(await file.arrayBuffer()));
+  await writeFile(join(output,'Merged.pdf'),downloads[0].bytes);
+ }
  // Invalid template manifests cannot leave a runnable draft package behind.
  new FormDeploymentController({send,download:()=>{}});
  const raw={format:'webforms-alayacare-draft-deployment',formatVersion:1,packageId:'ui-test',targetOrigin:'https://northernhealth.uat.alayacare.ca',createdAt:new Date().toISOString(),parentKey:'parent',notes:[],forms:[{key:'parent',definition:{name:'Test',form_type:'form_regular',fields:[]},links:[]}],templates:[{formKey:'foreign',fileName:'Entry.docx',base64:Buffer.from([80,75,3,4,1,2]).toString('base64')}]};

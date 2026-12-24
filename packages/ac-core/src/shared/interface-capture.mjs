@@ -2,6 +2,8 @@
 import {VISUAL_TAGS,captureVisualDetails,visualResourceReferences,validateVisualDetails,validateVisualAssets} from "./interface-visuals.mjs";
 export const INTERFACE_FORMAT = "webforms-alayacare-interface-capture";
 export const INTERFACE_COMMAND = "ac/interface";
+export const MAX_INTERFACE_SCREENS = 500;
+export const MAX_INTERFACE_DISCOVERY_ROUTES = 1500;
 // ACtools inserts these roots into the vendor page. Do not use text matching:
 // a native form may legitimately mention ACtools in its own instructions.
 export const EXTENSION_UI_SELECTOR = '[data-ac-tools-ui],[data-ac-tools-button],.ac-tools-button,#ac-tools-overlay-root';
@@ -266,6 +268,10 @@ function captureNativeScreen(doc, href, state, options) {
     String(value ?? "")
       .trim()
       .slice(0, 300);
+  const screenText = (value) => {
+    const text = trim(value);
+    return !full && route === "#/home" && /^welcome back\s*,/i.test(text) ? "Welcome back" : text;
+  };
   const links = [...doc.querySelectorAll("a[href]")]
     .filter(el=>visible(el)&&(full||!el.closest("td")))
     .map((el) => {
@@ -379,8 +385,8 @@ function captureNativeScreen(doc, href, state, options) {
       ...(controlIds.has(el) ? {controlId:controlIds.get(el)} : {}),
       ...(visual?{visual}:{}),
       role: el.getAttribute("role") || "",
-      label: record ? "" : trim(label(el)),
-      text: full ? fullText.slice(0,10000) : semantic && !record ? trim(el.textContent) : "",
+      label: record ? "" : screenText(label(el)),
+      text: full ? fullText.slice(0,10000) : semantic && !record ? screenText(el.textContent) : "",
       ...(full&&['input','textarea','select'].includes(tag)?{value:el.getAttribute('type')==='password'?'':String(el.tagName==='SELECT'?[...el.selectedOptions].map(option=>option.textContent).join(', '):el.value??'').slice(0,100000),checked:Boolean(el.checked)}:{}),
       styles,
       children: semantic ? [] : children,
@@ -401,7 +407,7 @@ function captureNativeScreen(doc, href, state, options) {
     },
     headings: [...doc.querySelectorAll("h1,h2,h3")]
       .filter(visible)
-      .map((el) => trim(el.textContent)),
+      .map((el) => screenText(el.textContent)),
     columns: [...doc.querySelectorAll("th")]
       .filter(visible)
       .map((el) => trim(el.textContent)),
@@ -472,7 +478,7 @@ export function validateInterfaceCapture(value) {
     value.format !== INTERFACE_FORMAT ||
     value.formatVersion !== 1 ||
     !Array.isArray(value.screens) ||
-    value.screens.length > 500 ||
+    value.screens.length > MAX_INTERFACE_SCREENS ||
     !Array.isArray(value.requests)
   )
     throw new Error("Invalid interface capture.");
@@ -574,7 +580,7 @@ export function validateInterfaceCapture(value) {
   if(value.workflowReport !== undefined && (!Array.isArray(value.workflowReport)||value.workflowReport.length>2000||value.workflowReport.some(item=>!safeRoute(item.route)||typeof item.action!=='string'||item.action.length>300||!['captured','skipped','failed'].includes(item.status)||(item.reason!==undefined&&(typeof item.reason!=='string'||item.reason.length>1000)))))throw new Error('Invalid workflow report.');
   const discovery = value.coverage?.discovery;
   if (discovery !== undefined) {
-    if (!discovery || typeof discovery.startedAt !== 'string' || typeof discovery.finishedAt !== 'string' || typeof discovery.stopped !== 'boolean' || !Number.isInteger(discovery.limit) || discovery.limit < 1 || discovery.limit > 300 || !Array.isArray(discovery.attempts) || discovery.attempts.length > 300 || !Array.isArray(discovery.pending) || discovery.pending.length > 1500)
+    if (!discovery || typeof discovery.startedAt !== 'string' || typeof discovery.finishedAt !== 'string' || typeof discovery.stopped !== 'boolean' || !Number.isInteger(discovery.limit) || discovery.limit < 1 || discovery.limit > MAX_INTERFACE_DISCOVERY_ROUTES || !Array.isArray(discovery.attempts) || discovery.attempts.length > MAX_INTERFACE_DISCOVERY_ROUTES || !Array.isArray(discovery.pending) || discovery.pending.length > MAX_INTERFACE_DISCOVERY_ROUTES)
       throw new Error('Invalid route discovery report.');
     for (const attempt of discovery.attempts) {
       // Older runs followed legacy record links and setup-account. Preserve that

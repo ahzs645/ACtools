@@ -22,7 +22,7 @@ export const TENANT_CONFIGURATION_PATHS:string[];
 export function captureTenantConfiguration(read:(path:string)=>Promise<unknown>):Promise<TenantConfiguration>;
 export function formId(value: unknown): number;
 export function indexPath(page?: number, options?: CaptureScope): string;
-export function versionsPath(schemaId: string): string;
+export function versionsPath(schemaId: string, page?: number): string;
 export function loadFormIndex(read: (path: string) => Promise<unknown>, options?: CaptureScope): Promise<FormListEntry[]>;
 export function captureDefinitions(ids: number[], read: (path: string) => Promise<unknown>, progress?: (value: { id: number; completed: number; pending: number }) => void, options?: CaptureScope): Promise<DefinitionCapture>;
 export function definitionHash(value: unknown): Promise<string>;
